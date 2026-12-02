@@ -1,0 +1,6 @@
+{
+  "name": "Blackworm Agritech",
+  "description": "Field sales and dealer operations dashboard for Blackworm Agritech Pvt Ltd with dynamic logged-in user display.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

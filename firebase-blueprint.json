@@ -1,0 +1,140 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Blackworm Agritech employee profile and display preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the signed-in user."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Employee full name displayed on the dashboard and target sheets."
+        },
+        "role": {
+          "type": "string",
+          "description": "Employee post/designation such as Asm, Rsm, So, Zsm, or Admin."
+        },
+        "employeeCode": {
+          "type": "string",
+          "description": "Optional employee code."
+        },
+        "darkMode": {
+          "type": "boolean",
+          "description": "User UI dark theme preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "role",
+        "darkMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TargetSheet": {
+      "title": "TargetSheet",
+      "description": "Annual Target & Collection Sheet (FY April to March) for an officer.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "docRef": {
+          "type": "string",
+          "description": "Document reference code such as BW/TS/2026-27."
+        },
+        "officerName": {
+          "type": "string",
+          "description": "Officer name printed on the Target & Collection Sheet."
+        },
+        "centerHq": {
+          "type": "string",
+          "description": "Center / HQ location name(s)."
+        },
+        "yearLabel": {
+          "type": "string",
+          "description": "Financial year label such as 2026-27."
+        },
+        "lySaleLakh": {
+          "type": "number",
+          "description": "Last year sale in Lakhs."
+        },
+        "targetLakh": {
+          "type": "number",
+          "description": "Annual sales target in Lakhs."
+        },
+        "lyOutstdLakh": {
+          "type": "number",
+          "description": "Last year outstanding in Lakhs."
+        },
+        "lyCollLakh": {
+          "type": "number",
+          "description": "Last year collection in Lakhs."
+        },
+        "currOutstdLakh": {
+          "type": "number",
+          "description": "Current outstanding in Lakhs."
+        },
+        "collTargetPercent": {
+          "type": "number",
+          "description": "Collection target percentage."
+        },
+        "months": {
+          "type": "array",
+          "description": "Fixed 12 monthly entries (April through March) containing target, achieve, collection, and actual collection values."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when target sheet was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when target sheet was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "docRef",
+        "officerName",
+        "centerHq",
+        "yearLabel",
+        "lySaleLakh",
+        "targetLakh",
+        "lyOutstdLakh",
+        "lyCollLakh",
+        "currOutstdLakh",
+        "collTargetPercent",
+        "months",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Per-user employee profile document."
+    },
+    "/users/{userId}/targetSheets/{sheetId}": {
+      "schema": "TargetSheet",
+      "description": "Target & Collection Sheets authored by the authenticated user."
+    }
+  }
+}

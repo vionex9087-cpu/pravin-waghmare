@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="shared_pdfs" path="target_sheets/" />
+    <cache-path name="user_forms" path="user_forms/" />
+    <cache-path name="dealer_forms" path="dealer_forms/" />
+    <cache-path name="traveling_sheets" path="traveling_sheets/" />
+</paths>

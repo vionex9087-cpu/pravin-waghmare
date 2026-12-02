@@ -1,0 +1,121 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             data.role is string && data.role.size() >= 1 && data.role.size() <= 40 &&
+             (!('employeeCode' in data) || (data.employeeCode is string && data.employeeCode.size() <= 40)) &&
+             data.darkMode is bool;
+    }
+
+    function isValidTargetSheet(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.docRef is string && data.docRef.size() >= 1 && data.docRef.size() <= 60 &&
+             data.officerName is string && data.officerName.size() >= 1 && data.officerName.size() <= 100 &&
+             data.centerHq is string && data.centerHq.size() <= 120 &&
+             data.yearLabel is string && data.yearLabel.size() >= 2 && data.yearLabel.size() <= 20 &&
+             data.lySaleLakh is number && data.lySaleLakh >= 0 && data.lySaleLakh <= 100000 &&
+             data.targetLakh is number && data.targetLakh >= 0 && data.targetLakh <= 100000 &&
+             data.lyOutstdLakh is number && data.lyOutstdLakh >= 0 && data.lyOutstdLakh <= 100000 &&
+             data.lyCollLakh is number && data.lyCollLakh >= 0 && data.lyCollLakh <= 100000 &&
+             data.currOutstdLakh is number && data.currOutstdLakh >= 0 && data.currOutstdLakh <= 100000 &&
+             data.collTargetPercent is number && data.collTargetPercent >= 0 && data.collTargetPercent <= 100 &&
+             data.months is list && data.months.size() == 12 &&
+             (data.months.size() == 0 || data.months[0] is map);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'role', 'darkMode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'role', 'employeeCode', 'darkMode', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'employeeCode', 'darkMode', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /targetSheets/{sheetId} {
+        allow get: if isOwner(userId) && isValidId(sheetId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sheetId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'docRef', 'officerName', 'centerHq', 'yearLabel',
+                           'lySaleLakh', 'targetLakh', 'lyOutstdLakh', 'lyCollLakh',
+                           'currOutstdLakh', 'collTargetPercent', 'months', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'docRef', 'officerName', 'centerHq', 'yearLabel',
+                           'lySaleLakh', 'targetLakh', 'lyOutstdLakh', 'lyCollLakh',
+                           'currOutstdLakh', 'collTargetPercent', 'months', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidTargetSheet(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(sheetId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidTargetSheet(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'docRef', 'officerName', 'centerHq', 'yearLabel',
+                           'lySaleLakh', 'targetLakh', 'lyOutstdLakh', 'lyCollLakh',
+                           'currOutstdLakh', 'collTargetPercent', 'months', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(sheetId);
+      }
+    }
+  }
+}
