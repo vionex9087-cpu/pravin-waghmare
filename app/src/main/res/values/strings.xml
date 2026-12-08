@@ -7,7 +7,7 @@
     <string name="default_employee_code">BW-ASM-01</string>
 
     <string name="module_target_sheet">Target Sheet</string>
-    <string name="module_user_form">User Form</string>
+    <string name="module_user_form">Profile Form</string>
     <string name="module_orders">Orders</string>
     <string name="module_collections">Collections</string>
     <string name="module_outstanding">Outstanding</string>
@@ -76,19 +76,21 @@
     <string name="ts_delete_title">Delete Target Sheet?</string>
     <string name="ts_delete_msg">Are you sure you want to delete the %1$s sheet for %2$s?</string>
     <string name="ts_delete">Delete</string>
-    <string name="ts_auto_calc_coll">Auto-calc monthly Collection (% of Target)</string>
+    <string name="ts_auto_calc_coll">Auto-calc monthly Collection (% of Achieve)</string>
     <string name="cd_zoom_out">Zoom out</string>
     <string name="cd_zoom_in">Zoom in</string>
     <string name="ts_zoom_reset">Reset to A4 fit</string>
 
-    <string name="uf_screen_title">User Forms</string>
-    <string name="uf_new_form">New User Form</string>
-    <string name="uf_empty_title">No Employee / User Forms</string>
-    <string name="uf_empty_subtitle">Tap below to create an Employee / User Registration &amp; Profile Form in the Blackworm format.</string>
-    <string name="uf_save">Save User Form</string>
-    <string name="uf_saved_msg">User saved &amp; Target + Traveling Sheets ready</string>
+    <string name="uf_screen_title">Profile Forms</string>
+    <string name="uf_new_form">New Profile Form</string>
+    <string name="uf_empty_title">No Profile Forms</string>
+    <string name="uf_empty_subtitle">Tap below to create a Profile Form in the Blackworm format.</string>
+    <string name="uf_save">Save Profile Form</string>
+    <string name="uf_saved_msg">Profile saved &amp; Target + Traveling Sheets ready</string>
     <string name="uf_share_pdf">Share PDF</string>
-    <string name="uf_delete_title">Delete User Form?</string>
+    <string name="pdf_download">Download PDF</string>
+    <string name="pdf_share">Share PDF</string>
+    <string name="uf_delete_title">Delete Profile Form?</string>
     <string name="uf_delete_msg">Are you sure you want to delete the user profile for %1$s?</string>
 
     <string name="df_screen_title">Dealer Management</string>
@@ -149,4 +151,34 @@
     <string name="notifications_clear_all">Clear</string>
     <string name="notifications_empty_title">No notifications yet</string>
     <string name="notifications_empty_subtitle">Updates made by officers or the owner will appear here.</string>
+
+    <string name="pl_screen_title">Price List</string>
+    <string name="pl_upload_file">Upload File</string>
+    <string name="pl_add_item">Add Product</string>
+    <string name="pl_empty_title">No Price List Items</string>
+    <string name="pl_empty_subtitle">Upload a PDF, Excel, CSV, or Photo file to extract products, preview &amp; save.</string>
+    <string name="pl_preview_title">Review &amp; Verify Price List</string>
+    <string name="pl_save_all">Confirm &amp; Save</string>
+
+    <string name="ol_screen_title">Outstanding List</string>
+    <string name="ol_upload_file">Upload File / PDF</string>
+    <string name="ol_add_item">Add Dealer Due</string>
+    <string name="ol_empty_title">No Outstanding Records</string>
+    <string name="ol_empty_subtitle">Upload a PDF or file to extract Dealer Name, Mobile No &amp; Outstanding Amount with review before saving.</string>
+    <string name="ol_preview_title">Verify Extracted Outstanding Rows</string>
+    <string name="ol_preview_warning">Review highlighted rows carefully before saving so wrong amounts are never sent to the wrong dealer.</string>
+    <string name="ol_save_all">Verify &amp; Save</string>
+    <string name="ol_tap_whatsapp">Tap amount to send WhatsApp reminder</string>
+
+    <string name="sync_center_title">Cloud &amp; Offline Sync</string>
+    <string name="sync_status_synced">Synced</string>
+    <string name="sync_status_pending">Pending Sync</string>
+    <string name="sync_status_failed">Sync Failed</string>
+    <string name="sync_status_offline">Offline Mode</string>
+    <string name="sync_retry_button">Retry Sync</string>
+    <string name="sync_now_button">Sync Now</string>
+    <string name="sync_link_google">Connect Google Cloud Sync</string>
+    <string name="sync_conflicts_tab">Conflict Review</string>
+    <string name="login_id_label">Login ID</string>
+    <string name="login_password_label">Password</string>
 </resources>

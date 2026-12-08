@@ -27,7 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Storefront
+import com.example.ui.icons.Storefront
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -332,9 +332,11 @@ fun DealerListScreen(
                                 val matchesQuery = q.isEmpty() ||
                                     dealer.dealerCode.contains(q, ignoreCase = true) ||
                                     dealerDisplayName.contains(q, ignoreCase = true) ||
-                                    dealer.village.contains(q, ignoreCase = true) ||
+                                    dealer.state.contains(q, ignoreCase = true) ||
                                     dealer.district.contains(q, ignoreCase = true) ||
                                     dealer.taluka.contains(q, ignoreCase = true) ||
+                                    dealer.village.contains(q, ignoreCase = true) ||
+                                    dealer.pinCode.contains(q, ignoreCase = true) ||
                                     officerClean.contains(q, ignoreCase = true)
                                 matchesUser && matchesQuery
                             }
@@ -356,7 +358,7 @@ fun DealerListScreen(
                                         value = searchQuery,
                                         onValueChange = { searchQuery = it },
                                         placeholder = {
-                                            Text("Search dealer code, name, village, taluka...")
+                                            Text("Search dealer, state, district, tehsil, village...")
                                         },
                                         leadingIcon = {
                                             Icon(Icons.Outlined.Search, contentDescription = null)
@@ -556,10 +558,12 @@ private fun DealerSimpleListItem(
     }
     val dealerCode = record.dealerCode.trim().ifBlank { "100" }
     val locationText = listOfNotNull(
-        record.village.trim().takeIf { it.isNotEmpty() },
+        record.state.trim().takeIf { it.isNotEmpty() },
+        record.district.trim().takeIf { it.isNotEmpty() },
         record.taluka.trim().takeIf { it.isNotEmpty() },
-        record.district.trim().takeIf { it.isNotEmpty() }
-    ).joinToString(", ").ifEmpty { "Village / Taluka not set" }
+        record.village.trim().takeIf { it.isNotEmpty() },
+        record.pinCode.trim().takeIf { it.isNotEmpty() }
+    ).joinToString(", ").ifEmpty { "State / District / Tehsil / Village / Pin Code not set" }
     val officerName = record.officerName.trim()
     val subtitleText = if (officerName.isNotEmpty()) {
         "$locationText ($officerName)"

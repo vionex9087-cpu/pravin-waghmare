@@ -28,6 +28,43 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() > 0;
+    }
+
+    function isAssignedEmployee(data) {
+      return hasVerifiedEmail() &&
+             'assignedEmail' in data &&
+             data.assignedEmail is string &&
+             data.assignedEmail.size() > 0 &&
+             data.assignedEmail == request.auth.token.email;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (hasVerifiedEmail() && request.auth.token.email == 'vionex9087@gmail.com')
+      );
+    }
+
+    function hasValidCreateTimestamps() {
+      return incoming().createdAt is timestamp &&
+             incoming().createdAt <= request.time &&
+             incoming().updatedAt is timestamp &&
+             incoming().updatedAt <= request.time;
+    }
+
+    function hasValidUpdateTimestamps() {
+      return incoming().createdAt == existing().createdAt &&
+             incoming().updatedAt is timestamp &&
+             incoming().updatedAt <= request.time;
+    }
+
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
@@ -52,6 +89,116 @@ service cloud.firestore {
              (data.months.size() == 0 || data.months[0] is map);
     }
 
+    function isValidSyncEnvelope(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.appUserId is string && data.appUserId.size() <= 128 &&
+             (!('assignedEmail' in data) || (data.assignedEmail is string && data.assignedEmail.size() <= 128)) &&
+             data.recordTitle is string && data.recordTitle.size() >= 1 && data.recordTitle.size() <= 200 &&
+             data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120 &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis > 0 &&
+             data.deleted is bool &&
+             data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 250000;
+    }
+
+    function isValidPriceListItem(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.appUserId is string && data.appUserId.size() <= 128 &&
+             data.sharedWithTeam is bool &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
+             data.packSize is string && data.packSize.size() <= 80 &&
+             data.mrp is number && data.mrp >= 0 && data.mrp <= 10000000 &&
+             data.dealerRate is number && data.dealerRate >= 0 && data.dealerRate <= 10000000 &&
+             data.gstPercent is number && data.gstPercent >= 0 && data.gstPercent <= 100 &&
+             data.category is string && data.category.size() <= 80 &&
+             data.notes is string && data.notes.size() <= 500 &&
+             data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120 &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis > 0 &&
+             data.deleted is bool;
+    }
+
+    function isValidOutstandingItem(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.appUserId is string && data.appUserId.size() <= 128 &&
+             (!('assignedEmail' in data) || (data.assignedEmail is string && data.assignedEmail.size() <= 128)) &&
+             data.dealerName is string && data.dealerName.size() >= 1 && data.dealerName.size() <= 200 &&
+             data.mobileNumber is string && data.mobileNumber.size() <= 24 &&
+             data.outstandingAmount is number && data.outstandingAmount >= 0 && data.outstandingAmount <= 1000000000 &&
+             data.needsReview is bool &&
+             data.reviewNote is string && data.reviewNote.size() <= 300 &&
+             data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120 &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis > 0 &&
+             data.deleted is bool;
+    }
+
+    function isValidSyncConflict(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 40 &&
+             data.recordId is string && data.recordId.size() >= 1 && data.recordId.size() <= 128 &&
+             data.recordTitle is string && data.recordTitle.size() >= 1 && data.recordTitle.size() <= 200 &&
+             data.localUserName is string && data.localUserName.size() >= 1 && data.localUserName.size() <= 120 &&
+             data.localUpdatedAtMillis is int && data.localUpdatedAtMillis >= 0 &&
+             data.remoteUpdatedAtMillis is int && data.remoteUpdatedAtMillis >= 0 &&
+             data.localSummary is string && data.localSummary.size() <= 1000 &&
+             data.remoteSummary is string && data.remoteSummary.size() <= 1000 &&
+             data.localPayloadJson is string && data.localPayloadJson.size() <= 250000 &&
+             data.remotePayloadJson is string && data.remotePayloadJson.size() <= 250000 &&
+             data.status in ['OPEN', 'RESOLVED_LOCAL', 'RESOLVED_REMOTE'] &&
+             data.resolvedByName is string && data.resolvedByName.size() <= 120;
+    }
+
+    function isValidBrandingConfig(data) {
+      return data.configType == 'BRANDING' &&
+             data.companyName is string && data.companyName.size() <= 120 &&
+             data.logoBase64 is string && data.logoBase64.size() <= 250000 &&
+             data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120 &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis > 0;
+    }
+
+    function isValidOwnerVaultConfig(data) {
+      return data.configType == 'OWNER_VAULT' &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.ownerFullName is string && data.ownerFullName.size() >= 1 && data.ownerFullName.size() <= 100 &&
+             data.ownerLoginId is string && data.ownerLoginId.size() >= 1 && data.ownerLoginId.size() <= 60 &&
+             data.ownerPasswordHash is string && data.ownerPasswordHash.size() >= 10 && data.ownerPasswordHash.size() <= 256 &&
+             data.ownerRole is string && data.ownerRole.size() <= 60 &&
+             data.autoBackupEnabled is bool &&
+             data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120 &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis > 0;
+    }
+
+    function isValidCloudBackupSnapshot(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.compressionAlgo in ['GZIP_BASE64'] &&
+             data.sha256Checksum is string && data.sha256Checksum.size() >= 16 && data.sha256Checksum.size() <= 128 &&
+             data.rawBytes is int && data.rawBytes >= 0 && data.rawBytes <= 20000000 &&
+             data.compressedBytes is int && data.compressedBytes >= 0 && data.compressedBytes <= 750000 &&
+             data.recordCount is int && data.recordCount >= 0 && data.recordCount <= 500000 &&
+             data.summaryLabel is string && data.summaryLabel.size() <= 240 &&
+             data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120 &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis > 0 &&
+             data.compressedPayloadBase64 is string && data.compressedPayloadBase64.size() >= 4 && data.compressedPayloadBase64.size() <= 750000;
+    }
+
+    function isValidTeamNotice(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.recipientScope in ['ADMIN', 'USER', 'ALL'] &&
+             (!('assignedEmail' in data) || (data.assignedEmail is string && data.assignedEmail.size() <= 128)) &&
+             data.targetUserId is string && data.targetUserId.size() <= 128 &&
+             data.targetOfficerName is string && data.targetOfficerName.size() <= 120 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 2000 &&
+             data.moduleName is string && data.moduleName.size() <= 80 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+             data.actorRole is string && data.actorRole.size() <= 60 &&
+             data.actorIsAdmin is bool &&
+             data.clientCreatedAtMillis is int && data.clientCreatedAtMillis > 0;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid) && isValidId(adminUid);
+      allow list, write: if false;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if isOwner(userId);
@@ -61,18 +208,13 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'fullName', 'role', 'darkMode', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'fullName', 'role', 'employeeCode', 'darkMode', 'createdAt', 'updatedAt']) &&
-                       incoming().createdAt is timestamp &&
-                       incoming().createdAt <= request.time &&
-                       incoming().updatedAt is timestamp &&
-                       incoming().updatedAt <= request.time &&
+                       hasValidCreateTimestamps() &&
                        isValidUserProfile(incoming());
 
       allow update: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().updatedAt is timestamp &&
-                       incoming().updatedAt <= request.time &&
+                       hasValidUpdateTimestamps() &&
                        isValidUserProfile(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'employeeCode', 'darkMode', 'updatedAt']);
 
@@ -95,18 +237,13 @@ service cloud.firestore {
                            'lySaleLakh', 'targetLakh', 'lyOutstdLakh', 'lyCollLakh',
                            'currOutstdLakh', 'collTargetPercent', 'months', 'createdAt', 'updatedAt'
                          ]) &&
-                         incoming().createdAt is timestamp &&
-                         incoming().createdAt <= request.time &&
-                         incoming().updatedAt is timestamp &&
-                         incoming().updatedAt <= request.time &&
+                         hasValidCreateTimestamps() &&
                          isValidTargetSheet(incoming());
 
         allow update: if isOwner(userId) &&
                          isValidId(sheetId) &&
                          incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().updatedAt is timestamp &&
-                         incoming().updatedAt <= request.time &&
+                         hasValidUpdateTimestamps() &&
                          isValidTargetSheet(incoming()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'docRef', 'officerName', 'centerHq', 'yearLabel',
@@ -116,6 +253,274 @@ service cloud.firestore {
 
         allow delete: if isOwner(userId) && isValidId(sheetId);
       }
+    }
+
+    match /{syncCol}/{recordId} {
+      allow get: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
+                    isSignedIn() &&
+                    isValidId(recordId) &&
+                    (isAdmin() || existing().ownerUid == request.auth.uid || isAssignedEmployee(existing()));
+
+      allow list: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
+                     isSignedIn() &&
+                     (isAdmin() || resource.data.ownerUid == request.auth.uid || isAssignedEmployee(resource.data));
+
+      allow create: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
+                       isSignedIn() &&
+                       isValidId(recordId) &&
+                       (isAdmin() || incoming().ownerUid == request.auth.uid) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'appUserId', 'recordTitle', 'updatedByName',
+                         'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'appUserId', 'assignedEmail', 'recordTitle', 'updatedByName',
+                         'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       isValidSyncEnvelope(incoming());
+
+      allow update: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
+                       isSignedIn() &&
+                       isValidId(recordId) &&
+                       (isAdmin() || existing().ownerUid == request.auth.uid || isAssignedEmployee(existing())) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       hasValidUpdateTimestamps() &&
+                       isValidSyncEnvelope(incoming()) &&
+                       (isAdmin()
+                         ? incoming().diff(existing()).affectedKeys().hasOnly([
+                             'appUserId', 'assignedEmail', 'recordTitle', 'updatedByName',
+                             'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'updatedAt'
+                           ])
+                         : incoming().diff(existing()).affectedKeys().hasOnly([
+                             'appUserId', 'recordTitle', 'updatedByName',
+                             'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'updatedAt'
+                           ]));
+
+      allow delete: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
+                       isAdmin() &&
+                       isValidId(recordId);
+    }
+
+    match /price_list_items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) &&
+                    (isAdmin() || existing().ownerUid == request.auth.uid || existing().sharedWithTeam == true);
+
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.ownerUid == request.auth.uid || resource.data.sharedWithTeam == true);
+
+      allow create: if isSignedIn() &&
+                       isValidId(itemId) &&
+                       (isAdmin() || incoming().ownerUid == request.auth.uid) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'appUserId', 'sharedWithTeam', 'productName', 'packSize',
+                         'mrp', 'dealerRate', 'gstPercent', 'category', 'notes',
+                         'updatedByName', 'clientUpdatedAtMillis', 'deleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'appUserId', 'sharedWithTeam', 'productName', 'packSize',
+                         'mrp', 'dealerRate', 'gstPercent', 'category', 'notes',
+                         'updatedByName', 'clientUpdatedAtMillis', 'deleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       isValidPriceListItem(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(itemId) &&
+                       (isAdmin() || existing().ownerUid == request.auth.uid) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       hasValidUpdateTimestamps() &&
+                       isValidPriceListItem(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'appUserId', 'sharedWithTeam', 'productName', 'packSize',
+                         'mrp', 'dealerRate', 'gstPercent', 'category', 'notes',
+                         'updatedByName', 'clientUpdatedAtMillis', 'deleted', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    match /outstanding_items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) &&
+                    (isAdmin() || existing().ownerUid == request.auth.uid || isAssignedEmployee(existing()));
+
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.ownerUid == request.auth.uid || isAssignedEmployee(resource.data));
+
+      allow create: if isSignedIn() &&
+                       isValidId(itemId) &&
+                       (isAdmin() || incoming().ownerUid == request.auth.uid) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'appUserId', 'dealerName', 'mobileNumber', 'outstandingAmount',
+                         'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
+                         'deleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'appUserId', 'assignedEmail', 'dealerName', 'mobileNumber', 'outstandingAmount',
+                         'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
+                         'deleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       isValidOutstandingItem(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(itemId) &&
+                       (isAdmin() || existing().ownerUid == request.auth.uid || isAssignedEmployee(existing())) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       hasValidUpdateTimestamps() &&
+                       isValidOutstandingItem(incoming()) &&
+                       (isAdmin()
+                         ? incoming().diff(existing()).affectedKeys().hasOnly([
+                             'appUserId', 'assignedEmail', 'dealerName', 'mobileNumber', 'outstandingAmount',
+                             'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
+                             'deleted', 'updatedAt'
+                           ])
+                         : incoming().diff(existing()).affectedKeys().hasOnly([
+                             'appUserId', 'dealerName', 'mobileNumber', 'outstandingAmount',
+                             'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
+                             'deleted', 'updatedAt'
+                           ]));
+
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    match /sync_conflicts/{conflictId} {
+      allow get: if isSignedIn() && isValidId(conflictId) &&
+                    (isAdmin() || existing().ownerUid == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+                     (isAdmin() || resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(conflictId) &&
+                       (isAdmin() || incoming().ownerUid == request.auth.uid) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'entityType', 'recordId', 'recordTitle', 'localUserName',
+                         'localUpdatedAtMillis', 'remoteUpdatedAtMillis', 'localSummary', 'remoteSummary',
+                         'localPayloadJson', 'remotePayloadJson', 'status', 'resolvedByName',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'entityType', 'recordId', 'recordTitle', 'localUserName',
+                         'localUpdatedAtMillis', 'remoteUpdatedAtMillis', 'localSummary', 'remoteSummary',
+                         'localPayloadJson', 'remotePayloadJson', 'status', 'resolvedByName',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       isValidSyncConflict(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(conflictId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       hasValidUpdateTimestamps() &&
+                       isValidSyncConflict(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'resolvedByName', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(conflictId);
+    }
+
+    match /app_config/{configId} {
+      allow get: if (configId == 'company_branding' && isSignedIn()) ||
+                    (configId == 'owner_vault' && isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() && (
+        (configId == 'company_branding' &&
+         incoming().keys().hasAll(['configType', 'companyName', 'logoBase64', 'updatedByName', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+         incoming().keys().hasOnly(['configType', 'companyName', 'logoBase64', 'updatedByName', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+         hasValidCreateTimestamps() &&
+         isValidBrandingConfig(incoming())) ||
+        (configId == 'owner_vault' &&
+         incoming().ownerUid == request.auth.uid &&
+         incoming().keys().hasAll(['configType', 'ownerUid', 'ownerFullName', 'ownerLoginId', 'ownerPasswordHash', 'ownerRole', 'autoBackupEnabled', 'updatedByName', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+         incoming().keys().hasOnly(['configType', 'ownerUid', 'ownerFullName', 'ownerLoginId', 'ownerPasswordHash', 'ownerRole', 'autoBackupEnabled', 'updatedByName', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
+         hasValidCreateTimestamps() &&
+         isValidOwnerVaultConfig(incoming()))
+      );
+
+      allow update: if isAdmin() && (
+        (configId == 'company_branding' &&
+         hasValidUpdateTimestamps() &&
+         isValidBrandingConfig(incoming()) &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'logoBase64', 'updatedByName', 'clientUpdatedAtMillis', 'updatedAt'])) ||
+        (configId == 'owner_vault' &&
+         incoming().ownerUid == existing().ownerUid &&
+         hasValidUpdateTimestamps() &&
+         isValidOwnerVaultConfig(incoming()) &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['ownerFullName', 'ownerLoginId', 'ownerPasswordHash', 'ownerRole', 'autoBackupEnabled', 'updatedByName', 'clientUpdatedAtMillis', 'updatedAt']))
+      );
+
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /cloud_backup_snapshots/{snapshotId} {
+      allow get: if isAdmin() && isValidId(snapshotId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(snapshotId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'compressionAlgo', 'sha256Checksum', 'rawBytes',
+                         'compressedBytes', 'recordCount', 'summaryLabel', 'createdByName',
+                         'clientUpdatedAtMillis', 'compressedPayloadBase64', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'compressionAlgo', 'sha256Checksum', 'rawBytes',
+                         'compressedBytes', 'recordCount', 'summaryLabel', 'createdByName',
+                         'clientUpdatedAtMillis', 'compressedPayloadBase64', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       isValidCloudBackupSnapshot(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(snapshotId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       hasValidUpdateTimestamps() &&
+                       isValidCloudBackupSnapshot(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'sha256Checksum', 'rawBytes', 'compressedBytes', 'recordCount',
+                         'summaryLabel', 'createdByName', 'clientUpdatedAtMillis',
+                         'compressedPayloadBase64', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(snapshotId);
+    }
+
+    match /team_notices/{noticeId} {
+      allow get: if isSignedIn() && isValidId(noticeId) && (
+        isAdmin() ||
+        existing().recipientScope == 'ALL' ||
+        existing().ownerUid == request.auth.uid ||
+        (existing().recipientScope == 'USER' && isAssignedEmployee(existing()))
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.recipientScope == 'ALL' ||
+        resource.data.ownerUid == request.auth.uid ||
+        (resource.data.recipientScope == 'USER' && isAssignedEmployee(resource.data))
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(noticeId) &&
+                       (isAdmin() || (incoming().ownerUid == request.auth.uid && incoming().recipientScope == 'ADMIN' && incoming().actorIsAdmin == false)) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'recipientScope', 'targetUserId', 'targetOfficerName',
+                         'title', 'message', 'moduleName', 'actorName', 'actorRole',
+                         'actorIsAdmin', 'clientCreatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'recipientScope', 'assignedEmail', 'targetUserId', 'targetOfficerName',
+                         'title', 'message', 'moduleName', 'actorName', 'actorRole',
+                         'actorIsAdmin', 'clientCreatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       isValidTeamNotice(incoming());
+
+      allow update, delete: if isAdmin() && isValidId(noticeId);
     }
   }
 }

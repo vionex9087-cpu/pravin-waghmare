@@ -18,20 +18,32 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PhotoCamera
+import com.example.ui.icons.FileDownload
+import com.example.ui.icons.PhotoCamera
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,20 +55,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AccessPermissionResolver
@@ -79,7 +100,8 @@ fun SheetHeaderWithPhoto(
     photoPath: String,
     photoHintText: String,
     onPickPhoto: () -> Unit,
-    scale: Float = 1f
+    scale: Float = 1f,
+    enabled: Boolean = true
 ) {
     val bitmap: Bitmap? = remember(photoPath) {
         PhotoStorageHelper.decodeScaledBitmap(photoPath, 256)
@@ -93,8 +115,8 @@ fun SheetHeaderWithPhoto(
     ) {
         BlackwormLogoMark(
             scale = scale,
-            maxWidth = 76.dp,
-            maxHeight = 60.dp
+            maxWidth = 114.dp,
+            maxHeight = 72.dp
         )
         Spacer(modifier = Modifier.width((10f * scale).dp))
         Column(
@@ -149,8 +171,8 @@ fun SheetHeaderWithPhoto(
             modifier = Modifier
                 .size((84f * scale).dp)
                 .border((1.4f * scale).coerceAtLeast(0.8f).dp, FormSheetBorder)
-                .background(FormSheetEditableBg)
-                .clickable(onClick = onPickPhoto),
+                .background(if (enabled) FormSheetEditableBg else Color(0xFFF8FAFC))
+                .then(if (enabled) Modifier.clickable(onClick = onPickPhoto) else Modifier),
             contentAlignment = Alignment.Center
         ) {
             if (bitmap != null) {
@@ -255,29 +277,46 @@ fun TapToEditSheetValueCell(
     keyboardType: KeyboardType = KeyboardType.Text,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     scale: Float = 1f,
+    maxLines: Int = 2,
+    isError: Boolean = false,
+    enabled: Boolean = true,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
     leadingBadge: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
+    val activeState = isActive && enabled
+    val borderColor = when {
+        activeState -> BrandCrimson
+        isError && enabled -> Color(0xFFDC2626)
+        else -> FormSheetBorder
+    }
+    val bgColor = when {
+        !enabled -> Color(0xFFF8FAFC)
+        activeState -> FormSheetActiveBg
+        isError -> Color(0xFFFEF2F2)
+        else -> FormSheetEditableBg
+    }
     Row(
         modifier = modifier
             .heightIn(min = height)
             .border(
-                width = if (isActive) (1.7f * scale).coerceAtLeast(1.2f).dp else (0.8f * scale).coerceAtLeast(0.5f).dp,
-                color = if (isActive) BrandCrimson else FormSheetBorder
+                width = if (activeState || (isError && enabled)) (1.7f * scale).coerceAtLeast(1.2f).dp else (0.8f * scale).coerceAtLeast(0.5f).dp,
+                color = borderColor
             )
-            .background(if (isActive) FormSheetActiveBg else FormSheetEditableBg)
-            .clickable(onClick = onActivate)
+            .background(bgColor)
+            .then(if (enabled) Modifier.clickable(onClick = onActivate) else Modifier)
             .padding(horizontal = (7f * scale).dp, vertical = (4f * scale).dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (isActive) {
+            if (activeState) {
                 val focusRequester = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focusRequester.requestFocus() }
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
+                    visualTransformation = visualTransformation,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = keyboardType,
                         capitalization = capitalization,
@@ -295,13 +334,18 @@ fun TapToEditSheetValueCell(
                         .focusRequester(focusRequester)
                 )
             } else {
+                val displayText = remember(value, placeholder, visualTransformation) {
+                    if (value.isEmpty()) placeholder
+                    else visualTransformation.filter(AnnotatedString(value)).text.text
+                }
                 Text(
-                    text = value.ifEmpty { placeholder },
+                    text = displayText,
                     color = if (value.isEmpty()) FormSheetMutedHint else valueColor,
                     fontSize = (11.5f * scale).sp,
                     lineHeight = (14.5f * scale).sp,
                     fontWeight = if (value.isEmpty()) FontWeight.SemiBold else FontWeight.ExtraBold,
-                    maxLines = 2
+                    maxLines = maxLines,
+                    overflow = if (maxLines == 1) TextOverflow.Ellipsis else TextOverflow.Clip
                 )
             }
         }
@@ -316,6 +360,44 @@ fun TapToEditSheetValueCell(
     }
 }
 
+private val devanagariRegex = Regex("[\\u0900-\\u097F]")
+
+private fun buildCompactBilingualLabel(
+    text: String,
+    mainFontSize: TextUnit,
+    marathiFontSize: TextUnit,
+    mainFontWeight: FontWeight,
+    marathiColor: Color
+): AnnotatedString {
+    val openIdx = text.lastIndexOf('(')
+    val closeIdx = text.lastIndexOf(')')
+    val hasDevanagariSuffix = openIdx > 0 && closeIdx == text.length - 1 &&
+        devanagariRegex.containsMatchIn(text.substring(openIdx, closeIdx))
+    return buildAnnotatedString {
+        if (hasDevanagariSuffix) {
+            val mainPart = text.substring(0, openIdx).trimEnd()
+            val marathiPart = text.substring(openIdx)
+            withStyle(SpanStyle(fontSize = mainFontSize, fontWeight = mainFontWeight)) {
+                append(mainPart)
+            }
+            withStyle(
+                SpanStyle(
+                    fontSize = marathiFontSize,
+                    fontWeight = FontWeight.Medium,
+                    color = marathiColor
+                )
+            ) {
+                append(" ")
+                append(marathiPart)
+            }
+        } else {
+            withStyle(SpanStyle(fontSize = mainFontSize, fontWeight = mainFontWeight)) {
+                append(text)
+            }
+        }
+    }
+}
+
 @Composable
 fun TapToSelectSheetDropdownCell(
     value: String,
@@ -326,9 +408,25 @@ fun TapToSelectSheetDropdownCell(
     height: Dp = 44.dp,
     valueColor: Color = FormSheetDarkText,
     scale: Float = 1f,
+    isError: Boolean = false,
+    enabled: Boolean = true,
     onCustomSelected: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val activeExpanded = expanded && enabled
+    val borderColor = when {
+        activeExpanded -> BrandCrimson
+        isError && enabled -> Color(0xFFDC2626)
+        else -> FormSheetBorder
+    }
+    val bgColor = when {
+        !enabled -> Color(0xFFF8FAFC)
+        activeExpanded -> FormSheetActiveBg
+        isError -> Color(0xFFFEF2F2)
+        else -> FormSheetEditableBg
+    }
+    val displayText = value.ifBlank { placeholder }
+    val displayColor = if (value.isBlank()) FormSheetMutedHint else valueColor
 
     Box(modifier = modifier) {
         Row(
@@ -336,43 +434,62 @@ fun TapToSelectSheetDropdownCell(
                 .fillMaxWidth()
                 .heightIn(min = height)
                 .border(
-                    width = if (expanded) (1.6f * scale).coerceAtLeast(1.1f).dp else (0.8f * scale).coerceAtLeast(0.5f).dp,
-                    color = if (expanded) BrandCrimson else FormSheetBorder
+                    width = if (activeExpanded || (isError && enabled)) (1.6f * scale).coerceAtLeast(1.1f).dp else (0.8f * scale).coerceAtLeast(0.5f).dp,
+                    color = borderColor
                 )
-                .background(if (expanded) FormSheetActiveBg else FormSheetEditableBg)
-                .clickable { expanded = true }
-                .padding(horizontal = (7f * scale).dp, vertical = (4f * scale).dp),
+                .background(bgColor)
+                .then(if (enabled) Modifier.clickable { expanded = true } else Modifier)
+                .padding(horizontal = (6f * scale).dp, vertical = (3f * scale).dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = value.ifBlank { placeholder },
-                color = if (value.isBlank()) FormSheetMutedHint else valueColor,
-                fontSize = (11.5f * scale).sp,
-                lineHeight = (14.5f * scale).sp,
-                fontWeight = if (value.isBlank()) FontWeight.SemiBold else FontWeight.ExtraBold,
+                text = buildCompactBilingualLabel(
+                    text = displayText,
+                    mainFontSize = (11f * scale).sp,
+                    marathiFontSize = (8.2f * scale).sp,
+                    mainFontWeight = if (value.isBlank()) FontWeight.SemiBold else FontWeight.ExtraBold,
+                    marathiColor = displayColor.copy(alpha = 0.78f)
+                ),
+                color = displayColor,
+                lineHeight = (13f * scale).sp,
                 maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Icon(
-                imageVector = Icons.Rounded.ArrowDropDown,
-                contentDescription = null,
-                tint = FormSheetDarkText,
-                modifier = Modifier.size((18f * scale).dp)
-            )
+            if (enabled) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowDropDown,
+                    contentDescription = null,
+                    tint = FormSheetDarkText,
+                    modifier = Modifier.size((18f * scale).dp)
+                )
+            }
         }
 
         DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false }
+            expanded = activeExpanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 360.dp)
         ) {
             options.forEach { option ->
-                val isSelected = value.equals(option, ignoreCase = true)
+                val isSelected = value.equals(option, ignoreCase = true) ||
+                    (value.isNotBlank() && option.startsWith("${value.trim()} (", ignoreCase = true))
+                val itemColor = if (isSelected) BrandCrimson else MaterialTheme.colorScheme.onSurface
                 DropdownMenuItem(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
                     text = {
                         Text(
-                            text = option,
-                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            color = if (isSelected) BrandCrimson else MaterialTheme.colorScheme.onSurface
+                            text = buildCompactBilingualLabel(
+                                text = option,
+                                mainFontSize = 13.sp,
+                                marathiFontSize = 9.5.sp,
+                                mainFontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                marathiColor = itemColor.copy(alpha = 0.78f)
+                            ),
+                            color = itemColor,
+                            lineHeight = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     onClick = {
@@ -533,4 +650,391 @@ fun AutoChipBadge(
             modifier = Modifier.padding(horizontal = (7f * scale).dp, vertical = (2f * scale).dp)
         )
     }
+}
+
+@Composable
+fun InlineBorderlessSheetInput(
+    isActive: Boolean,
+    value: String,
+    placeholder: String,
+    onActivate: () -> Unit,
+    onValueChange: (String) -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+    valueColor: Color = FormSheetDarkText,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
+    scale: Float = 1f,
+    fontSize: TextUnit = (11.5f * scale).sp,
+    textAlign: TextAlign = TextAlign.Start,
+    showSubtleUnderline: Boolean = true,
+    enabled: Boolean = true
+) {
+    val activeState = isActive && enabled
+    val lineColor = if (activeState) BrandCrimson else Color(0xFF94A3B8).copy(alpha = 0.65f)
+    Box(
+        modifier = modifier
+            .then(
+                if (showSubtleUnderline) {
+                    Modifier.drawBehind {
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(0f, size.height - 1f),
+                            end = Offset(size.width, size.height - 1f),
+                            strokeWidth = if (activeState) 2f else 1f
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .then(if (enabled) Modifier.clickable(onClick = onActivate) else Modifier)
+            .padding(horizontal = (3f * scale).dp, vertical = (2f * scale).dp),
+        contentAlignment = if (textAlign == TextAlign.Center) Alignment.Center else Alignment.CenterStart
+    ) {
+        if (activeState) {
+            val focusRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = keyboardType,
+                    capitalization = capitalization,
+                    imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(onNext = { onNext() }),
+                textStyle = TextStyle(
+                    color = valueColor,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = textAlign
+                ),
+                cursorBrush = SolidColor(BrandCrimson),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+            )
+        } else {
+            Text(
+                text = value.ifEmpty { placeholder },
+                color = if (value.isEmpty()) FormSheetMutedHint else valueColor,
+                fontSize = fontSize,
+                fontWeight = if (value.isEmpty()) FontWeight.Medium else FontWeight.ExtraBold,
+                textAlign = textAlign,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+fun TapToSelectSearchPickerCell(
+    value: String,
+    placeholder: String,
+    pickerTitle: String,
+    options: List<String>,
+    onSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 44.dp,
+    valueColor: Color = FormSheetDarkText,
+    scale: Float = 1f,
+    isError: Boolean = false,
+    enabled: Boolean = true
+) {
+    var showPicker by remember { mutableStateOf(false) }
+    val borderColor = when {
+        showPicker && enabled -> BrandCrimson
+        isError && enabled -> Color(0xFFDC2626)
+        else -> FormSheetBorder
+    }
+    val bgColor = when {
+        !enabled -> Color(0xFFF8FAFC)
+        showPicker -> FormSheetActiveBg
+        isError -> Color(0xFFFEF2F2)
+        else -> FormSheetEditableBg
+    }
+    val displayText = value.ifBlank { placeholder }
+    val displayColor = if (value.isBlank()) FormSheetMutedHint else valueColor
+
+    Row(
+        modifier = modifier
+            .heightIn(min = height)
+            .border(
+                width = if ((showPicker || isError) && enabled) (1.6f * scale).coerceAtLeast(1.1f).dp else (0.8f * scale).coerceAtLeast(0.5f).dp,
+                color = borderColor
+            )
+            .background(bgColor)
+            .then(if (enabled) Modifier.clickable { showPicker = true } else Modifier)
+            .padding(horizontal = (6f * scale).dp, vertical = (3f * scale).dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = buildCompactBilingualLabel(
+                text = displayText,
+                mainFontSize = (11f * scale).sp,
+                marathiFontSize = (8.2f * scale).sp,
+                mainFontWeight = if (value.isBlank()) FontWeight.SemiBold else FontWeight.ExtraBold,
+                marathiColor = displayColor.copy(alpha = 0.78f)
+            ),
+            color = displayColor,
+            lineHeight = (13f * scale).sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (enabled) {
+            Icon(
+                imageVector = Icons.Rounded.ArrowDropDown,
+                contentDescription = null,
+                tint = FormSheetDarkText,
+                modifier = Modifier.size((18f * scale).dp)
+            )
+        }
+    }
+
+    if (showPicker && enabled) {
+        LocationSearchPickerDialog(
+            title = pickerTitle,
+            currentValue = value,
+            options = options,
+            onDismiss = { showPicker = false },
+            onSelect = { chosen ->
+                showPicker = false
+                onSelected(chosen)
+            }
+        )
+    }
+}
+
+@Composable
+fun LocationSearchPickerDialog(
+    title: String,
+    currentValue: String,
+    options: List<String>,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    val cleanQuery = query.trim()
+    val filteredOptions = remember(cleanQuery, options) {
+        if (cleanQuery.isEmpty()) {
+            options
+        } else {
+            options.filter { it.contains(cleanQuery, ignoreCase = true) }
+        }
+    }
+    val hasExactMatch = remember(cleanQuery, filteredOptions) {
+        cleanQuery.isNotEmpty() && filteredOptions.any { it.equals(cleanQuery, ignoreCase = true) }
+    }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = title,
+                fontWeight = FontWeight.ExtraBold,
+                style = MaterialTheme.typography.titleMedium
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text("Search or type name...") },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                )
+
+                if (cleanQuery.isNotEmpty() && !hasExactMatch) {
+                    Surface(
+                        color = BrandCrimson.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BrandCrimson.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(cleanQuery) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = BrandCrimson,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Use \"$cleanQuery\"",
+                                color = BrandCrimson,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 300.dp)
+                ) {
+                    if (filteredOptions.isEmpty() && cleanQuery.isEmpty()) {
+                        item {
+                            Text(
+                                text = "Type name above to add",
+                                color = FormSheetMutedHint,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp)
+                            )
+                        }
+                    }
+                    items(filteredOptions, key = { it }) { option ->
+                        val isSelected = currentValue.equals(option, ignoreCase = true) ||
+                            (currentValue.isNotBlank() && option.startsWith("${currentValue.trim()} (", ignoreCase = true))
+                        val itemColor = if (isSelected) BrandCrimson else MaterialTheme.colorScheme.onSurface
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .clickable { onSelect(option) }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = buildCompactBilingualLabel(
+                                    text = option,
+                                    mainFontSize = 14.sp,
+                                    marathiFontSize = 10.sp,
+                                    mainFontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    marathiColor = itemColor.copy(alpha = 0.78f)
+                                ),
+                                color = itemColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = BrandCrimson,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+fun PdfActionChooserDialog(
+    title: String = "PDF Options",
+    onDownloadPdf: () -> Unit,
+    onSharePdf: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = title,
+                fontWeight = FontWeight.ExtraBold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        onDismiss()
+                        onDownloadPdf()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileDownload,
+                        contentDescription = null,
+                        tint = TargetBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Download PDF",
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TargetBlue
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onSharePdf()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        tint = BrandCrimson,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Share PDF",
+                        fontWeight = FontWeight.ExtraBold,
+                        color = BrandCrimson
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }

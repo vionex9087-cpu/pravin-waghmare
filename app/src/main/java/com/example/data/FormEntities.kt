@@ -39,6 +39,12 @@ data class UserFormEntity(
     val allowedModuleIds: String = "",
     val isOwnerAdmin: Boolean = false,
     val photoPath: String,
+    val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
+    val syncError: String = "",
+    val ownerUid: String = "",
+    val updatedByName: String = "",
+    val isDeleted: Boolean = false,
+    val syncedAtMillis: Long = 0L,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )
@@ -80,6 +86,12 @@ data class DealerFormEntity(
     val remarks: String,
     val officerName: String,
     val photoPath: String,
+    val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
+    val syncError: String = "",
+    val ownerUid: String = "",
+    val updatedByName: String = "",
+    val isDeleted: Boolean = false,
+    val syncedAtMillis: Long = 0L,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )
@@ -135,6 +147,12 @@ fun UserFormEntity.toDomain() = UserFormRecord(
     allowedModuleIds = allowedModuleIds,
     isOwnerAdmin = isOwnerAdmin,
     photoPath = photoPath,
+    syncStatus = syncStatus,
+    syncError = syncError,
+    ownerUid = ownerUid,
+    updatedByName = updatedByName,
+    isDeleted = isDeleted,
+    syncedAtMillis = syncedAtMillis,
     createdAtMillis = createdAtMillis,
     updatedAtMillis = updatedAtMillis
 )
@@ -174,6 +192,12 @@ fun UserFormRecord.toEntity(resolvedId: String, createdAt: Long, updatedAt: Long
     allowedModuleIds = allowedModuleIds,
     isOwnerAdmin = isOwnerAdmin,
     photoPath = photoPath,
+    syncStatus = syncStatus,
+    syncError = syncError,
+    ownerUid = ownerUid,
+    updatedByName = updatedByName,
+    isDeleted = isDeleted,
+    syncedAtMillis = syncedAtMillis,
     createdAtMillis = createdAt,
     updatedAtMillis = updatedAt
 )
@@ -214,6 +238,12 @@ fun DealerFormEntity.toDomain() = DealerFormRecord(
     remarks = remarks,
     officerName = officerName,
     photoPath = photoPath,
+    syncStatus = syncStatus,
+    syncError = syncError,
+    ownerUid = ownerUid,
+    updatedByName = updatedByName,
+    isDeleted = isDeleted,
+    syncedAtMillis = syncedAtMillis,
     createdAtMillis = createdAtMillis,
     updatedAtMillis = updatedAtMillis
 )
@@ -254,6 +284,12 @@ fun DealerFormRecord.toEntity(resolvedId: String, createdAt: Long, updatedAt: Lo
     remarks = remarks.trim(),
     officerName = officerName.trim(),
     photoPath = photoPath,
+    syncStatus = syncStatus,
+    syncError = syncError,
+    ownerUid = ownerUid,
+    updatedByName = updatedByName,
+    isDeleted = isDeleted,
+    syncedAtMillis = syncedAtMillis,
     createdAtMillis = createdAt,
     updatedAtMillis = updatedAt
 )

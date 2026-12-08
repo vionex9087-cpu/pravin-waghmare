@@ -20,6 +20,12 @@ data class TargetSheetEntity(
     val currOutstdLakh: Double,
     val collTargetPercent: Double,
     val monthsJson: String,
+    val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
+    val syncError: String = "",
+    val ownerUid: String = "",
+    val updatedByName: String = "",
+    val isDeleted: Boolean = false,
+    val syncedAtMillis: Long = 0L,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )
@@ -60,6 +66,12 @@ fun TargetSheetEntity.toDomain(): TargetSheet {
         currOutstdLakh = currOutstdLakh,
         collTargetPercent = collTargetPercent,
         months = parsedMonths,
+        syncStatus = syncStatus,
+        syncError = syncError,
+        ownerUid = ownerUid,
+        updatedByName = updatedByName,
+        isDeleted = isDeleted,
+        syncedAtMillis = syncedAtMillis,
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis
     )
@@ -98,6 +110,12 @@ fun TargetSheet.toEntity(resolvedId: String, createdAt: Long, updatedAt: Long): 
         currOutstdLakh = currOutstdLakh.coerceIn(0.0, 100000.0),
         collTargetPercent = collTargetPercent.coerceIn(0.0, 100.0),
         monthsJson = jsonArray.toString(),
+        syncStatus = syncStatus,
+        syncError = syncError,
+        ownerUid = ownerUid,
+        updatedByName = updatedByName,
+        isDeleted = isDeleted,
+        syncedAtMillis = syncedAtMillis,
         createdAtMillis = createdAt,
         updatedAtMillis = updatedAt
     )

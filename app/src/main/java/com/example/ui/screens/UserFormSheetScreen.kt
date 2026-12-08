@@ -26,15 +26,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.Casino
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.rounded.Save
+import com.example.ui.icons.Casino
+import com.example.ui.icons.DeleteOutline
+import com.example.ui.icons.PictureAsPdf
+import com.example.ui.icons.Save
+import com.example.ui.icons.Visibility
+import com.example.ui.icons.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,12 +43,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +64,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -71,7 +75,9 @@ import com.example.data.EmployeeCodeGenerator
 import com.example.data.FormDropdownCatalogs
 import com.example.data.UserFormRecord
 import com.example.ui.components.AutoChipBadge
+import com.example.ui.components.InlineBorderlessSheetInput
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.PdfActionChooserDialog
 import com.example.ui.components.ScaledFormPaperViewport
 import com.example.ui.components.SheetFieldLabelCell
 import com.example.ui.components.SheetHeaderWithPhoto
@@ -83,6 +89,7 @@ import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.LogoutRed
 import com.example.ui.theme.TargetBlue
 import com.example.ui.theme.UserFormGreen
+import com.example.util.DealerFormPdfGenerator
 import com.example.util.PasswordSecurity
 import com.example.util.PhotoStorageHelper
 import com.example.util.UserFormPdfGenerator
@@ -115,7 +122,8 @@ private sealed interface ActiveUserCell {
     data object BankAddress : ActiveUserCell
     data object AccountNo : ActiveUserCell
     data object IfscCode : ActiveUserCell
-    data object ChequeNo : ActiveUserCell
+    data object ChequeNo1 : ActiveUserCell
+    data object ChequeNo2 : ActiveUserCell
     data object LoginId : ActiveUserCell
     data object Password : ActiveUserCell
 
@@ -129,20 +137,21 @@ private sealed interface ActiveUserCell {
         MobileNo -> AltWhatsapp
         AltWhatsapp -> EmailId
         EmailId -> State
-        State -> FullAddress
-        FullAddress -> VillageCity
-        VillageCity -> TalukaTehsil
-        TalukaTehsil -> District
-        District -> PinCode
-        PinCode -> DateOfBirth
+        State -> District
+        District -> TalukaTehsil
+        TalukaTehsil -> VillageCity
+        VillageCity -> PinCode
+        PinCode -> FullAddress
+        FullAddress -> DateOfBirth
         DateOfBirth -> AadhaarNo
         AadhaarNo -> PanCardNo
         PanCardNo -> BankName
         BankName -> BankAddress
         BankAddress -> AccountNo
         AccountNo -> IfscCode
-        IfscCode -> ChequeNo
-        ChequeNo -> LoginId
+        IfscCode -> ChequeNo1
+        ChequeNo1 -> ChequeNo2
+        ChequeNo2 -> LoginId
         LoginId -> Password
         Password -> null
     }
@@ -158,6 +167,7 @@ fun UserFormSheetScreen(
     onSave: (UserFormRecord, (Result<String>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
+    remember { PasswordSecurity.init(context.applicationContext); true }
     val companyLogoPath = LocalCompanyLogoPath.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -175,6 +185,7 @@ fun UserFormSheetScreen(
     var activeCell by remember { mutableStateOf<ActiveUserCell?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showPdfOptions by remember { mutableStateOf(false) }
     var userZoom by rememberSaveable { mutableFloatStateOf(1.0f) }
 
     var empCode by rememberSaveable(initialRecord.id) {
@@ -205,7 +216,9 @@ fun UserFormSheetScreen(
     var mobileNo by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.mobileNo) }
     var altWhatsapp by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.altWhatsapp) }
     var emailId by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.emailId) }
-    var state by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.state.ifBlank { "Maharashtra" }) }
+    var state by rememberSaveable(initialRecord.id) {
+        mutableStateOf(FormDropdownCatalogs.normalizeState(initialRecord.state.ifBlank { "Maharashtra" }))
+    }
     var fullAddress by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.fullAddress) }
     var villageCity by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.villageCity) }
     var talukaTehsil by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.talukaTehsil) }
@@ -219,7 +232,11 @@ fun UserFormSheetScreen(
     var accountNo by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.accountNo) }
     var ifscCode by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.ifscCode) }
     var securityCheque by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.securityCheque) }
-    var chequeNo by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.chequeNo) }
+    val initialChequePair = remember(initialRecord.id, initialRecord.chequeNo) {
+        DealerFormPdfGenerator.parseSecurityChequeNumbers(initialRecord.chequeNo)
+    }
+    var chequeNo1 by rememberSaveable(initialRecord.id) { mutableStateOf(initialChequePair.first) }
+    var chequeNo2 by rememberSaveable(initialRecord.id) { mutableStateOf(initialChequePair.second) }
 
     var loginId by rememberSaveable(initialRecord.id) {
         mutableStateOf(
@@ -229,14 +246,28 @@ fun UserFormSheetScreen(
         )
     }
     var loginIdManuallyEdited by rememberSaveable(initialRecord.id) { mutableStateOf(!isNewUser) }
+    val hasExistingSavedPassword = remember(
+        initialRecord.id,
+        initialRecord.passwordHash,
+        initialRecord.password
+    ) {
+        initialRecord.id.isNotBlank() &&
+            (initialRecord.passwordHash.isNotBlank() || initialRecord.password.isNotBlank())
+    }
+    var sealedSavedPassword by rememberSaveable(initialRecord.id) {
+        mutableStateOf(initialRecord.password)
+    }
+    var isPasswordLocked by rememberSaveable(initialRecord.id) {
+        mutableStateOf(hasExistingSavedPassword)
+    }
+    var showSavedPassword by remember { mutableStateOf(false) }
+    var showEditablePassword by remember { mutableStateOf(false) }
+    var lastSyncedUpdatedAt by rememberSaveable(initialRecord.id) {
+        mutableLongStateOf(initialRecord.updatedAtMillis)
+    }
+    var showChangePasswordConfirm by remember { mutableStateOf(false) }
     var password by rememberSaveable(initialRecord.id) {
-        mutableStateOf(
-            if (isNewUser && initialRecord.password.isBlank()) {
-                PasswordSecurity.generateSimplePassword()
-            } else {
-                initialRecord.password
-            }
-        )
+        mutableStateOf(if (hasExistingSavedPassword) "" else initialRecord.password)
     }
     var accountStatus by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.accountStatus) }
     var selectedModuleIds by remember(initialRecord.id) {
@@ -249,6 +280,51 @@ fun UserFormSheetScreen(
         )
     }
     var photoPath by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.photoPath) }
+
+    LaunchedEffect(existingUsers, activeId) {
+        if (activeId.isNotBlank() && !isSaving && activeCell == null) {
+            val remote = existingUsers.firstOrNull { it.id == activeId }
+            if (remote != null && remote.updatedAtMillis > lastSyncedUpdatedAt) {
+                empCode = remote.empCode.ifBlank { generatedCodePair.first }
+                joiningDate = remote.joiningDate
+                fullName = remote.fullName
+                designation = remote.designation.ifBlank { DesignationCatalog.options[1] }
+                centerHq = remote.centerHq
+                systemRole = remote.systemRole.ifBlank { DesignationCatalog.defaultSystemRoleFor(designation) }
+                mobileNo = remote.mobileNo
+                altWhatsapp = remote.altWhatsapp
+                emailId = remote.emailId
+                state = FormDropdownCatalogs.normalizeState(remote.state.ifBlank { "Maharashtra" })
+                fullAddress = remote.fullAddress
+                villageCity = remote.villageCity
+                talukaTehsil = remote.talukaTehsil
+                district = remote.district
+                pinCode = remote.pinCode
+                dateOfBirth = remote.dateOfBirth
+                aadhaarNo = remote.aadhaarNo
+                panCardNo = remote.panCardNo
+                bankName = remote.bankName
+                bankAddress = remote.bankAddress
+                accountNo = remote.accountNo
+                ifscCode = remote.ifscCode
+                securityCheque = remote.securityCheque
+                val pair = DealerFormPdfGenerator.parseSecurityChequeNumbers(remote.chequeNo)
+                chequeNo1 = pair.first
+                chequeNo2 = pair.second
+                if (remote.loginId.isNotBlank()) loginId = remote.loginId
+                if (remote.password.isNotBlank()) {
+                    sealedSavedPassword = remote.password
+                }
+                if (remote.passwordHash.isNotBlank() || remote.password.isNotBlank()) {
+                    isPasswordLocked = true
+                }
+                accountStatus = remote.accountStatus
+                selectedModuleIds = AccessPermissionResolver.resolveAllowedModuleIds(remote)
+                photoPath = remote.photoPath
+                lastSyncedUpdatedAt = remote.updatedAtMillis
+            }
+        }
+    }
 
     val isOwnerAdmin = initialRecord.isOwnerAdmin || DesignationCatalog.isOwnerDesignation(designation)
     val computedAccessSummary = AccessPermissionResolver.formatAccessSummary(
@@ -302,9 +378,9 @@ fun UserFormSheetScreen(
             accountNo = accountNo.trim(),
             ifscCode = ifscCode.trim().uppercase(),
             securityCheque = securityCheque,
-            chequeNo = chequeNo.trim(),
+            chequeNo = DealerFormPdfGenerator.formatSecurityChequeText(chequeNo1, chequeNo2),
             loginId = loginId.trim(),
-            password = password.trim(),
+            password = if (isPasswordLocked) "" else password.trim(),
             accountStatus = accountStatus,
             accessMode = computedAccessSummary,
             allowedModuleIds = serializedMods,
@@ -320,10 +396,82 @@ fun UserFormSheetScreen(
                 UserFormPdfGenerator.generateAndSharePdf(
                     context = context,
                     record = buildRecord(),
-                    logoPath = companyLogoPath
+                    logoPath = companyLogoPath,
+                    includeCredentials = isAdmin
                 )
             } catch (e: Exception) {
-                snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF export failed")
+                snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF share failed")
+            }
+        }
+    }
+
+    fun downloadPdf() {
+        activeCell = null
+        scope.launch {
+            try {
+                val (_, location) = UserFormPdfGenerator.downloadPdf(
+                    context = context,
+                    record = buildRecord(),
+                    logoPath = companyLogoPath,
+                    includeCredentials = isAdmin
+                )
+                snackbarHostState.showSnackbar("PDF saved to $location")
+            } catch (e: Exception) {
+                snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF download failed")
+            }
+        }
+    }
+
+    fun triggerSave() {
+        if (!isAdmin || isSaving) return
+        activeCell = null
+        val rawPassTrimmed = password.trim()
+        if (!isPasswordLocked && rawPassTrimmed.isNotEmpty() && rawPassTrimmed.length < 4) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Password must be at least 4 characters")
+            }
+            return
+        }
+        val rec = buildRecord()
+        val missingError = when {
+            rec.fullName.isBlank() -> "Full Name is required"
+            rec.designation.isBlank() -> "Designation is required"
+            rec.mobileNo.isBlank() -> "Mobile No is required"
+            rec.state.isBlank() -> "State is required"
+            rec.district.isBlank() -> "District is required"
+            rec.talukaTehsil.isBlank() -> "Tehsil is required"
+            rec.villageCity.isBlank() -> "Village is required"
+            rec.pinCode.isBlank() -> "Pin Code is required"
+            rec.loginId.isBlank() -> "Login ID is required"
+            !isPasswordLocked && !hasExistingSavedPassword && rawPassTrimmed.length < 4 ->
+                "Please enter Password (minimum 4 characters)"
+            else -> null
+        }
+        if (missingError != null) {
+            scope.launch { snackbarHostState.showSnackbar(missingError) }
+            return
+        }
+        isSaving = true
+        onSave(rec) { result ->
+            isSaving = false
+            result.onSuccess { newId ->
+                activeId = newId
+                if (rawPassTrimmed.isNotEmpty()) {
+                    sealedSavedPassword = PasswordSecurity.sealAdminViewPassword(rawPassTrimmed)
+                        .ifBlank { rawPassTrimmed }
+                }
+                if (rawPassTrimmed.isNotEmpty() || isPasswordLocked) {
+                    isPasswordLocked = true
+                    password = ""
+                }
+                showSavedPassword = false
+                showEditablePassword = false
+                lastSyncedUpdatedAt = System.currentTimeMillis()
+                scope.launch { snackbarHostState.showSnackbar(savedMsg) }
+            }.onFailure { err ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to save")
+                }
             }
         }
     }
@@ -336,7 +484,7 @@ fun UserFormSheetScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
@@ -355,7 +503,7 @@ fun UserFormSheetScreen(
                             )
                         }
                         Text(
-                            text = stringResource(R.string.module_user_form),
+                            text = "Profile Form",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
@@ -367,7 +515,7 @@ fun UserFormSheetScreen(
                             borderColor = BrandCrimson,
                             textColor = BrandCrimson
                         )
-                        if (onDelete != null && activeId.isNotBlank()) {
+                        if (isAdmin && onDelete != null && activeId.isNotBlank()) {
                             IconButton(
                                 onClick = { showDeleteConfirm = true },
                                 modifier = Modifier.testTag("uf_form_delete_button")
@@ -380,7 +528,10 @@ fun UserFormSheetScreen(
                             }
                         }
                         IconButton(
-                            onClick = { sharePdf() },
+                            onClick = {
+                                activeCell = null
+                                showPdfOptions = true
+                            },
                             modifier = Modifier.testTag("uf_form_share_pdf_button")
                         ) {
                             Icon(
@@ -389,91 +540,29 @@ fun UserFormSheetScreen(
                                 tint = TargetBlue
                             )
                         }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
-        },
-        bottomBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp,
-                shadowElevation = 8.dp
-            ) {
-                Column(modifier = Modifier.navigationBarsPadding()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilledTonalButton(
-                            onClick = { sharePdf() },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = TargetBlue.copy(alpha = 0.12f),
-                                contentColor = TargetBlue
-                            ),
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.PictureAsPdf,
-                                contentDescription = null,
-                                tint = TargetBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.uf_share_pdf),
-                                color = TargetBlue,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                activeCell = null
-                                val rec = buildRecord()
-                                if (rec.fullName.isBlank()) {
-                                    scope.launch { snackbarHostState.showSnackbar("Full Name is required") }
-                                    return@Button
+                        if (isAdmin) {
+                            IconButton(
+                                onClick = { triggerSave() },
+                                enabled = !isSaving,
+                                modifier = Modifier.testTag("uf_save_button")
+                            ) {
+                                if (isSaving) {
+                                    CircularProgressIndicator(
+                                        color = BrandCrimson,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Save,
+                                        contentDescription = stringResource(R.string.uf_save),
+                                        tint = BrandCrimson
+                                    )
                                 }
-                                isSaving = true
-                                onSave(rec) { result ->
-                                    isSaving = false
-                                    result.onSuccess { newId ->
-                                        activeId = newId
-                                        scope.launch { snackbarHostState.showSnackbar(savedMsg) }
-                                    }.onFailure { err ->
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to save")
-                                        }
-                                    }
-                                }
-                            },
-                            enabled = !isSaving,
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson),
-                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("uf_save_button")
-                        ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            } else {
-                                Icon(Icons.Rounded.Save, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = stringResource(R.string.uf_save), fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
@@ -495,17 +584,20 @@ fun UserFormSheetScreen(
             SheetHeaderWithPhoto(
                 showTaglineOrange = false,
                 photoPath = photoPath,
-                photoHintText = "CLICK TO ADD PHOTO",
+                photoHintText = if (isAdmin) "CLICK TO ADD PHOTO" else "PHOTO",
                 onPickPhoto = {
-                    photoPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
+                    if (isAdmin) {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
                 },
-                scale = s
+                scale = s,
+                enabled = isAdmin
             )
 
             SheetSectionBanner(
-                title = "EMPLOYEE / USER REGISTRATION & PROFILE FORM",
+                title = "PROFILE FORM",
                 backgroundColor = com.example.ui.components.FormSheetNavy,
                 scale = s
             )
@@ -551,6 +643,7 @@ fun UserFormSheetScreen(
                     placeholder = "YYYY-MM-DD",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     onActivate = { activeCell = ActiveUserCell.JoiningDate },
                     onValueChange = { joiningDate = it },
                     onNext = { activeCell = ActiveUserCell.JoiningDate.nextCell() },
@@ -566,6 +659,7 @@ fun UserFormSheetScreen(
                     placeholder = "ENTER FULL NAME",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.FullName },
                     onValueChange = { newName ->
@@ -648,6 +742,7 @@ fun UserFormSheetScreen(
                     placeholder = "HEADQUARTER",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.CenterHq },
                     onValueChange = { centerHq = it },
@@ -658,13 +753,14 @@ fun UserFormSheetScreen(
 
             Row(modifier = Modifier.fillMaxWidth()) {
                 SheetFieldLabelCell("SYSTEM ROLE -", labelW, height = rowH, scale = s)
-                if (systemRoleCustomMode || activeCell == ActiveUserCell.SystemRole) {
+                if (isAdmin && (systemRoleCustomMode || activeCell == ActiveUserCell.SystemRole)) {
                     TapToEditSheetValueCell(
                         isActive = activeCell == ActiveUserCell.SystemRole,
                         value = systemRole,
                         placeholder = "Enter Custom Role",
                         height = rowH,
                         scale = s,
+                        enabled = isAdmin,
                         capitalization = KeyboardCapitalization.Words,
                         onActivate = { activeCell = ActiveUserCell.SystemRole },
                         onValueChange = { systemRole = it },
@@ -681,6 +777,7 @@ fun UserFormSheetScreen(
                         options = FormDropdownCatalogs.systemRoles,
                         height = rowH,
                         scale = s,
+                        enabled = isAdmin,
                         onOptionSelected = { selectedRole ->
                             systemRoleCustomMode = false
                             systemRole = selectedRole
@@ -702,6 +799,7 @@ fun UserFormSheetScreen(
                     placeholder = "10 DIGIT MOBILE",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     keyboardType = KeyboardType.Phone,
                     onActivate = { activeCell = ActiveUserCell.MobileNo },
                     onValueChange = { mobileNo = it.filter { ch -> ch.isDigit() || ch == '+' }.take(14) },
@@ -715,6 +813,7 @@ fun UserFormSheetScreen(
                     placeholder = "ALT CONTACT",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     keyboardType = KeyboardType.Phone,
                     onActivate = { activeCell = ActiveUserCell.AltWhatsapp },
                     onValueChange = { altWhatsapp = it.filter { ch -> ch.isDigit() || ch == '+' }.take(14) },
@@ -728,23 +827,46 @@ fun UserFormSheetScreen(
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.EmailId,
                     value = emailId,
-                    placeholder = "name@company.com",
+                    placeholder = "user@gmail.com",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     keyboardType = KeyboardType.Email,
                     onActivate = { activeCell = ActiveUserCell.EmailId },
                     onValueChange = { emailId = it },
                     onNext = { activeCell = ActiveUserCell.EmailId.nextCell() },
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            if (isAdmin) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border((0.8f * s).coerceAtLeast(0.5f).dp, com.example.ui.components.FormSheetBorder)
+                        .background(Color(0xFFEFF6FF))
+                        .padding(horizontal = sdp(8f), vertical = sdp(4f))
+                ) {
+                    Text(
+                        text = "TEAM CLOUD LINK: Enter employee's Gmail ID above so their phone joins this company automatically (no separate company setup needed).",
+                        color = TargetBlue,
+                        fontSize = ssp(8.5f),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            // Location fields strictly in State -> District -> Tehsil -> Village -> Pin Code order
+            Row(modifier = Modifier.fillMaxWidth()) {
                 SheetFieldLabelCell("STATE -", labelW, height = rowH, scale = s)
-                if (stateCustomMode || activeCell == ActiveUserCell.State) {
+                if (isAdmin && (stateCustomMode || activeCell == ActiveUserCell.State)) {
                     TapToEditSheetValueCell(
                         isActive = activeCell == ActiveUserCell.State,
                         value = state,
                         placeholder = "Enter State",
                         height = rowH,
                         scale = s,
+                        enabled = isAdmin,
                         capitalization = KeyboardCapitalization.Words,
                         onActivate = { activeCell = ActiveUserCell.State },
                         onValueChange = { state = it },
@@ -761,6 +883,7 @@ fun UserFormSheetScreen(
                         options = FormDropdownCatalogs.states,
                         height = rowH,
                         scale = s,
+                        enabled = isAdmin,
                         onOptionSelected = { selectedState ->
                             stateCustomMode = false
                             state = selectedState
@@ -772,6 +895,68 @@ fun UserFormSheetScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                SheetFieldLabelCell("DISTRICT -", labelW, height = rowH, scale = s)
+                TapToEditSheetValueCell(
+                    isActive = activeCell == ActiveUserCell.District,
+                    value = district,
+                    placeholder = "DISTRICT",
+                    height = rowH,
+                    scale = s,
+                    enabled = isAdmin,
+                    capitalization = KeyboardCapitalization.Characters,
+                    onActivate = { activeCell = ActiveUserCell.District },
+                    onValueChange = { district = it },
+                    onNext = { activeCell = ActiveUserCell.District.nextCell() },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                SheetFieldLabelCell("TEHSIL -", labelW, height = rowH, scale = s)
+                TapToEditSheetValueCell(
+                    isActive = activeCell == ActiveUserCell.TalukaTehsil,
+                    value = talukaTehsil,
+                    placeholder = "TEHSIL",
+                    height = rowH,
+                    scale = s,
+                    enabled = isAdmin,
+                    capitalization = KeyboardCapitalization.Characters,
+                    onActivate = { activeCell = ActiveUserCell.TalukaTehsil },
+                    onValueChange = { talukaTehsil = it },
+                    onNext = { activeCell = ActiveUserCell.TalukaTehsil.nextCell() },
+                    modifier = Modifier.weight(1f)
+                )
+                SheetFieldLabelCell("VILLAGE -", labelW, height = rowH, scale = s)
+                TapToEditSheetValueCell(
+                    isActive = activeCell == ActiveUserCell.VillageCity,
+                    value = villageCity,
+                    placeholder = "VILLAGE",
+                    height = rowH,
+                    scale = s,
+                    enabled = isAdmin,
+                    capitalization = KeyboardCapitalization.Characters,
+                    onActivate = { activeCell = ActiveUserCell.VillageCity },
+                    onValueChange = { villageCity = it },
+                    onNext = { activeCell = ActiveUserCell.VillageCity.nextCell() },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                SheetFieldLabelCell("PIN CODE -", labelW, height = rowH, scale = s)
+                TapToEditSheetValueCell(
+                    isActive = activeCell == ActiveUserCell.PinCode,
+                    value = pinCode,
+                    placeholder = "416409",
+                    height = rowH,
+                    scale = s,
+                    enabled = isAdmin,
+                    keyboardType = KeyboardType.Number,
+                    onActivate = { activeCell = ActiveUserCell.PinCode },
+                    onValueChange = { pinCode = it.filter { ch -> ch.isDigit() }.take(6) },
+                    onNext = { activeCell = ActiveUserCell.PinCode.nextCell() },
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -782,68 +967,11 @@ fun UserFormSheetScreen(
                     placeholder = "FULL ADDRESS",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.FullAddress },
                     onValueChange = { fullAddress = it },
                     onNext = { activeCell = ActiveUserCell.FullAddress.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("VILLAGE / CITY -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.VillageCity,
-                    value = villageCity,
-                    placeholder = "VILLAGE / CITY",
-                    height = rowH,
-                    scale = s,
-                    capitalization = KeyboardCapitalization.Characters,
-                    onActivate = { activeCell = ActiveUserCell.VillageCity },
-                    onValueChange = { villageCity = it },
-                    onNext = { activeCell = ActiveUserCell.VillageCity.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-                SheetFieldLabelCell("TALUKA / TEHSIL -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.TalukaTehsil,
-                    value = talukaTehsil,
-                    placeholder = "TALUKA / TEHSIL",
-                    height = rowH,
-                    scale = s,
-                    capitalization = KeyboardCapitalization.Characters,
-                    onActivate = { activeCell = ActiveUserCell.TalukaTehsil },
-                    onValueChange = { talukaTehsil = it },
-                    onNext = { activeCell = ActiveUserCell.TalukaTehsil.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("DISTRICT -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.District,
-                    value = district,
-                    placeholder = "DISTRICT",
-                    height = rowH,
-                    scale = s,
-                    capitalization = KeyboardCapitalization.Characters,
-                    onActivate = { activeCell = ActiveUserCell.District },
-                    onValueChange = { district = it },
-                    onNext = { activeCell = ActiveUserCell.District.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-                SheetFieldLabelCell("PIN CODE -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.PinCode,
-                    value = pinCode,
-                    placeholder = "416409",
-                    height = rowH,
-                    scale = s,
-                    keyboardType = KeyboardType.Number,
-                    onActivate = { activeCell = ActiveUserCell.PinCode },
-                    onValueChange = { pinCode = it.filter { ch -> ch.isDigit() }.take(6) },
-                    onNext = { activeCell = ActiveUserCell.PinCode.nextCell() },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -856,6 +984,7 @@ fun UserFormSheetScreen(
                     placeholder = "DD/MM/YYYY",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     onActivate = { activeCell = ActiveUserCell.DateOfBirth },
                     onValueChange = { dateOfBirth = it },
                     onNext = { activeCell = ActiveUserCell.DateOfBirth.nextCell() },
@@ -868,6 +997,7 @@ fun UserFormSheetScreen(
                     placeholder = "12 DIGIT AADHAAR",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     keyboardType = KeyboardType.Number,
                     onActivate = { activeCell = ActiveUserCell.AadhaarNo },
                     onValueChange = { aadhaarNo = it.filter { ch -> ch.isDigit() || ch == ' ' }.take(14) },
@@ -884,6 +1014,7 @@ fun UserFormSheetScreen(
                     placeholder = "ABCDE1234F",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.PanCardNo },
                     onValueChange = { panCardNo = it.uppercase().take(10) },
@@ -906,6 +1037,7 @@ fun UserFormSheetScreen(
                     placeholder = "BANK NAME (E.G. STATE BANK OF INDIA)",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.BankName },
                     onValueChange = { bankName = it },
@@ -922,6 +1054,7 @@ fun UserFormSheetScreen(
                     placeholder = "BRANCH / BANK ADDRESS",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.BankAddress },
                     onValueChange = { bankAddress = it },
@@ -938,6 +1071,7 @@ fun UserFormSheetScreen(
                     placeholder = "ACCOUNT NUMBER",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     keyboardType = KeyboardType.Number,
                     onActivate = { activeCell = ActiveUserCell.AccountNo },
                     onValueChange = { accountNo = it.filter { ch -> ch.isDigit() } },
@@ -951,6 +1085,7 @@ fun UserFormSheetScreen(
                     placeholder = "SBIN000XXXX",
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.IfscCode },
                     onValueChange = { ifscCode = it.uppercase().take(11) },
@@ -967,100 +1102,308 @@ fun UserFormSheetScreen(
                     options = FormDropdownCatalogs.securityChequeOptions,
                     height = rowH,
                     scale = s,
+                    enabled = isAdmin,
                     onOptionSelected = { securityCheque = it },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.72f)
                 )
                 SheetFieldLabelCell("CHEQUE NO -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.ChequeNo,
-                    value = chequeNo,
-                    placeholder = "CHEQUE NUMBER",
-                    height = rowH,
-                    scale = s,
-                    keyboardType = KeyboardType.Number,
-                    onActivate = { activeCell = ActiveUserCell.ChequeNo },
-                    onValueChange = { chequeNo = it },
-                    onNext = { activeCell = ActiveUserCell.ChequeNo.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            SheetSectionBanner(
-                title = "LOGIN & ACCESS CREDENTIALS",
-                backgroundColor = com.example.ui.components.FormSheetNavy,
-                scale = s
-            )
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("LOGIN ID -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.LoginId,
-                    value = loginId,
-                    placeholder = "pravin01",
-                    height = rowH,
-                    scale = s,
-                    valueColor = UserFormGreen,
-                    onActivate = { activeCell = ActiveUserCell.LoginId },
-                    onValueChange = {
-                        loginId = it
-                        loginIdManuallyEdited = true
-                    },
-                    onNext = { activeCell = ActiveUserCell.LoginId.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-                SheetFieldLabelCell("PASSWORD -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.Password,
-                    value = password,
-                    placeholder = if (isNewUser) "bw2468" else "New password (optional)",
-                    height = rowH,
-                    scale = s,
-                    onActivate = { activeCell = ActiveUserCell.Password },
-                    onValueChange = { password = it },
-                    onNext = { activeCell = ActiveUserCell.Password.nextCell() },
-                    trailingContent = {
-                        Icon(
-                            imageVector = Icons.Outlined.Casino,
-                            contentDescription = "Generate simple password",
-                            tint = TargetBlue,
-                            modifier = Modifier
-                                .size(sdp(18f))
-                                .clickable {
-                                    password = PasswordSecurity.generateSimplePassword()
+                Row(
+                    modifier = Modifier
+                        .weight(1.28f)
+                        .height(rowH)
+                        .border((0.8f * s).coerceAtLeast(0.5f).dp, com.example.ui.components.FormSheetBorder)
+                        .background(if (isAdmin) com.example.ui.components.FormSheetEditableBg else Color(0xFFF8FAFC))
+                        .padding(horizontal = sdp(6f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(sdp(4f))
+                ) {
+                    Text(
+                        text = "1)",
+                        fontSize = ssp(9.5f),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = com.example.ui.components.FormSheetDarkText
+                    )
+                    InlineBorderlessSheetInput(
+                        isActive = activeCell == ActiveUserCell.ChequeNo1,
+                        value = chequeNo1,
+                        placeholder = "Cheque 1",
+                        scale = s,
+                        fontSize = ssp(10.5f),
+                        keyboardType = KeyboardType.Number,
+                        enabled = isAdmin,
+                        onActivate = { activeCell = ActiveUserCell.ChequeNo1 },
+                        onValueChange = { raw ->
+                            if (raw.contains(' ')) {
+                                val before = raw.substringBefore(' ').filter { it.isDigit() }.take(12)
+                                val after = raw.substringAfter(' ').filter { it.isDigit() }.take(12)
+                                if (before.isNotEmpty()) {
+                                    chequeNo1 = before
+                                    if (after.isNotEmpty()) chequeNo2 = after
+                                    activeCell = ActiveUserCell.ChequeNo2
+                                } else {
+                                    chequeNo1 = raw.filter { it.isDigit() }.take(12)
                                 }
-                        )
-                    },
-                    modifier = Modifier.weight(1f)
-                )
+                            } else {
+                                chequeNo1 = raw.filter { it.isDigit() }.take(12)
+                            }
+                        },
+                        onNext = { activeCell = ActiveUserCell.ChequeNo2 },
+                        modifier = Modifier.weight(1f).testTag("uf_cheque_1_input")
+                    )
+                    Text(
+                        text = "2)",
+                        fontSize = ssp(9.5f),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = com.example.ui.components.FormSheetDarkText
+                    )
+                    InlineBorderlessSheetInput(
+                        isActive = activeCell == ActiveUserCell.ChequeNo2,
+                        value = chequeNo2,
+                        placeholder = "Cheque 2",
+                        scale = s,
+                        fontSize = ssp(10.5f),
+                        keyboardType = KeyboardType.Number,
+                        enabled = isAdmin,
+                        onActivate = { activeCell = ActiveUserCell.ChequeNo2 },
+                        onValueChange = { raw ->
+                            chequeNo2 = raw.filter { it.isDigit() }.take(12)
+                        },
+                        onNext = { activeCell = if (isAdmin) ActiveUserCell.LoginId else null },
+                        modifier = Modifier.weight(1f).testTag("uf_cheque_2_input")
+                    )
+                }
             }
 
             if (isAdmin) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    SheetFieldLabelCell("ACCOUNT STATUS -", labelW, height = rowH, scale = s)
-                    TapToSelectSheetDropdownCell(
-                        value = accountStatus,
-                        placeholder = "ACTIVE",
-                        options = FormDropdownCatalogs.accountStatusOptions,
-                        height = rowH,
-                        valueColor = if (accountStatus == "ACTIVE") UserFormGreen else BrandCrimson,
-                        scale = s,
-                        onOptionSelected = { accountStatus = it },
-                        modifier = Modifier.weight(1f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("uf_login_access_section")
+                ) {
+                    SheetSectionBanner(
+                        title = "LOGIN & ACCESS CREDENTIALS",
+                        backgroundColor = com.example.ui.components.FormSheetNavy,
+                        scale = s
                     )
-                    SheetFieldLabelCell("MODULE ACCESS -", labelW, height = rowH, scale = s)
-                    TapToSelectMultiModuleDropdownCell(
-                        selectedModuleIds = selectedModuleIds,
-                        isOwnerAdmin = isOwnerAdmin,
-                        height = rowH,
-                        scale = s,
-                        onSelectionChange = { selectedModuleIds = it },
-                        modifier = Modifier.weight(1f).testTag("module_access_dropdown_trigger")
-                    )
+
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        SheetFieldLabelCell("LOGIN ID -", labelW, height = rowH, scale = s)
+                        TapToEditSheetValueCell(
+                            isActive = activeCell == ActiveUserCell.LoginId,
+                            value = loginId,
+                            placeholder = "pravin01",
+                            height = rowH,
+                            scale = s,
+                            valueColor = UserFormGreen,
+                            onActivate = { activeCell = ActiveUserCell.LoginId },
+                            onValueChange = {
+                                loginId = it
+                                loginIdManuallyEdited = true
+                            },
+                            onNext = { activeCell = ActiveUserCell.LoginId.nextCell() },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SheetFieldLabelCell("PASSWORD -", labelW, height = rowH, scale = s)
+                        if (isPasswordLocked) {
+                            val revealedPassword = remember(sealedSavedPassword, showSavedPassword) {
+                                if (showSavedPassword && sealedSavedPassword.isNotBlank()) {
+                                    PasswordSecurity.unsealAdminViewPassword(sealedSavedPassword)
+                                } else {
+                                    ""
+                                }
+                            }
+                            val canRevealPassword = remember(sealedSavedPassword) {
+                                sealedSavedPassword.isNotBlank() &&
+                                    PasswordSecurity.unsealAdminViewPassword(sealedSavedPassword).isNotBlank()
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(rowH)
+                                    .border((0.8f * s).coerceAtLeast(0.5f).dp, com.example.ui.components.FormSheetBorder)
+                                    .background(if (canRevealPassword) Color(0xFFF0FDF4) else Color(0xFFFFFBEB))
+                                    .padding(horizontal = sdp(6f))
+                                    .testTag("uf_password_locked_cell"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(sdp(4f))
+                            ) {
+                                Text(
+                                    text = when {
+                                        showSavedPassword && revealedPassword.isNotBlank() -> revealedPassword
+                                        canRevealPassword -> "••••••••"
+                                        else -> "Tap Set to view"
+                                    },
+                                    color = if (canRevealPassword) UserFormGreen else BrandCrimson,
+                                    fontSize = ssp(10f),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("uf_saved_password_value")
+                                )
+                                if (canRevealPassword) {
+                                    Row(
+                                        modifier = Modifier
+                                            .border(
+                                                (0.8f * s).coerceAtLeast(0.5f).dp,
+                                                TargetBlue.copy(alpha = 0.45f),
+                                                RoundedCornerShape(sdp(5f))
+                                            )
+                                            .background(Color(0xFFEFF6FF), RoundedCornerShape(sdp(5f)))
+                                            .clickable { showSavedPassword = !showSavedPassword }
+                                            .padding(horizontal = sdp(6f), vertical = sdp(3f))
+                                            .testTag("uf_view_password_button"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(sdp(3f))
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showSavedPassword) {
+                                                Icons.Outlined.VisibilityOff
+                                            } else {
+                                                Icons.Outlined.Visibility
+                                            },
+                                            contentDescription = if (showSavedPassword) "Hide saved password" else "View saved password",
+                                            tint = TargetBlue,
+                                            modifier = Modifier.size(sdp(15f))
+                                        )
+                                        Text(
+                                            text = if (showSavedPassword) "Hide" else "Show",
+                                            color = TargetBlue,
+                                            fontSize = ssp(9f),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Text(
+                                        text = "Reset",
+                                        color = BrandCrimson,
+                                        fontSize = ssp(9f),
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clickable { showChangePasswordConfirm = true }
+                                            .padding(horizontal = sdp(4f), vertical = sdp(2f))
+                                            .testTag("uf_password_change_trigger")
+                                    )
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .border(
+                                                (0.8f * s).coerceAtLeast(0.5f).dp,
+                                                BrandCrimson.copy(alpha = 0.55f),
+                                                RoundedCornerShape(sdp(5f))
+                                            )
+                                            .background(Color(0xFFFEF2F2), RoundedCornerShape(sdp(5f)))
+                                            .clickable {
+                                                isPasswordLocked = false
+                                                showSavedPassword = false
+                                                showEditablePassword = true
+                                                password = ""
+                                                activeCell = ActiveUserCell.Password
+                                            }
+                                            .padding(horizontal = sdp(7f), vertical = sdp(3f))
+                                            .testTag("uf_password_change_trigger"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Set Password",
+                                            color = BrandCrimson,
+                                            fontSize = ssp(9f),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            TapToEditSheetValueCell(
+                                isActive = activeCell == ActiveUserCell.Password,
+                                value = password,
+                                placeholder = "Enter Password",
+                                height = rowH,
+                                scale = s,
+                                visualTransformation = if (showEditablePassword) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                onActivate = { activeCell = ActiveUserCell.Password },
+                                onValueChange = { password = it },
+                                onNext = { activeCell = ActiveUserCell.Password.nextCell() },
+                                trailingContent = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(sdp(4f))
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showEditablePassword) {
+                                                Icons.Outlined.VisibilityOff
+                                            } else {
+                                                Icons.Outlined.Visibility
+                                            },
+                                            contentDescription = if (showEditablePassword) "Hide password" else "Show password",
+                                            tint = TargetBlue,
+                                            modifier = Modifier
+                                                .size(sdp(17f))
+                                                .clickable { showEditablePassword = !showEditablePassword }
+                                                .testTag("uf_edit_password_toggle")
+                                        )
+                                        if (password.isBlank()) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Casino,
+                                                contentDescription = "Generate simple password",
+                                                tint = TargetBlue,
+                                                modifier = Modifier
+                                                    .size(sdp(17f))
+                                                    .clickable {
+                                                        password = PasswordSecurity.generateSimplePassword()
+                                                        showEditablePassword = true
+                                                    }
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).testTag("uf_password_input")
+                            )
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        SheetFieldLabelCell("ACCOUNT STATUS -", labelW, height = rowH, scale = s)
+                        TapToSelectSheetDropdownCell(
+                            value = accountStatus,
+                            placeholder = "ACTIVE",
+                            options = FormDropdownCatalogs.accountStatusOptions,
+                            height = rowH,
+                            valueColor = if (accountStatus == "ACTIVE") UserFormGreen else BrandCrimson,
+                            scale = s,
+                            onOptionSelected = { accountStatus = it },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SheetFieldLabelCell("MODULE ACCESS -", labelW, height = rowH, scale = s)
+                        TapToSelectMultiModuleDropdownCell(
+                            selectedModuleIds = selectedModuleIds,
+                            isOwnerAdmin = isOwnerAdmin,
+                            height = rowH,
+                            scale = s,
+                            onSelectionChange = { selectedModuleIds = it },
+                            modifier = Modifier.weight(1f).testTag("module_access_dropdown_trigger")
+                        )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(sdp(20f)))
         }
+    }
+
+    if (showPdfOptions) {
+        PdfActionChooserDialog(
+            title = "Profile Form PDF",
+            onDownloadPdf = { downloadPdf() },
+            onSharePdf = { sharePdf() },
+            onDismiss = { showPdfOptions = false }
+        )
     }
 
     if (showDeleteConfirm && onDelete != null) {
@@ -1088,6 +1431,38 @@ fun UserFormSheetScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (showChangePasswordConfirm) {
+        AlertDialog(
+            onDismissRequest = { showChangePasswordConfirm = false },
+            title = { Text("Reset Saved Password?", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Text(
+                    "The existing password is saved and locked so it never changes automatically. Do you want to unlock and manually reset it?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showChangePasswordConfirm = false
+                        isPasswordLocked = false
+                        showSavedPassword = false
+                        showEditablePassword = true
+                        password = ""
+                        activeCell = ActiveUserCell.Password
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson)
+                ) {
+                    Text("Unlock & Reset")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showChangePasswordConfirm = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }

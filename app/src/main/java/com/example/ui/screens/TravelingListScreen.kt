@@ -24,10 +24,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.DirectionsCar
+import com.example.ui.icons.DeleteOutline
+import com.example.ui.icons.DirectionsCar
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.PictureAsPdf
+import com.example.ui.icons.PictureAsPdf
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -391,7 +391,9 @@ private fun TravelingSummaryCard(
                         text = record.officerName.ifBlank { "Traveling Statement" },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${record.designation} • ${record.days.size} Days",

@@ -16,12 +16,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -29,9 +31,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.automirrored.rounded.List
+import com.example.ui.icons.CalendarMonth
+import androidx.compose.material.icons.outlined.Person
+import com.example.ui.icons.PictureAsPdf
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import com.example.ui.icons.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,6 +68,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -81,8 +88,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.DesignationCatalog
 import com.example.data.TravelingDayEntry
 import com.example.data.TravelingSheetRecord
+import com.example.data.UserFormRecord
 import com.example.ui.components.FormSheetActiveBg
 import com.example.ui.components.FormSheetBorder
 import com.example.ui.components.FormSheetDarkText
@@ -90,6 +99,7 @@ import com.example.ui.components.FormSheetEditableBg
 import com.example.ui.components.FormSheetMutedHint
 import com.example.ui.components.FormSheetNavy
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.PdfActionChooserDialog
 import com.example.ui.components.ScaledFormPaperViewport
 import com.example.ui.components.SheetHeaderWithPhoto
 import com.example.ui.components.SheetSectionBanner
@@ -203,11 +213,21 @@ private data class TravelTotalsSummary(
     val totalExpenses: Double
 )
 
+private data class TravelingUserOption(
+    val userId: String,
+    val fullName: String,
+    val designation: String
+)
+
 @Composable
 fun TravelingSheetFormScreen(
     initialRecord: TravelingSheetRecord,
     defaultOfficerName: String,
     defaultDesignation: String,
+    isAdmin: Boolean = false,
+    users: List<UserFormRecord> = emptyList(),
+    allSheets: List<TravelingSheetRecord> = emptyList(),
+    onOpenAllSheets: (() -> Unit)? = null,
     onBack: () -> Unit,
     onSave: (TravelingSheetRecord, (Result<String>) -> Unit) -> Unit
 ) {
@@ -217,26 +237,95 @@ fun TravelingSheetFormScreen(
     val scope = rememberCoroutineScope()
     val savedMsg = stringResource(R.string.tr_saved_msg)
 
-    var activeId by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.id) }
-    var activeCell by remember(initialRecord.id) { mutableStateOf<ActiveTravelCell?>(null) }
+    var selectionVersion by remember { mutableIntStateOf(0) }
+    var currentRecord by remember(initialRecord.id) { mutableStateOf(initialRecord) }
+    var showUserDropdown by remember { mutableStateOf(false) }
+
+    val userOptions = remember(isAdmin, defaultOfficerName, users) {
+        if (!isAdmin) {
+            emptyList()
+        } else {
+            val deduped = linkedMapOf<String, TravelingUserOption>()
+            users.forEach { u ->
+                val cleanName = u.fullName.trim()
+                if (cleanName.isNotEmpty()) {
+                    val key = cleanName.lowercase()
+                    val isOwnerUser = u.isOwnerAdmin || DesignationCatalog.isOwnerDesignation(u.designation)
+                    val cleanDesignation = if (isOwnerUser) {
+                        DesignationCatalog.OWNER
+                    } else {
+                        u.designation.ifBlank { u.systemRole }
+                    }
+                    if (!deduped.containsKey(key)) {
+                        deduped[key] = TravelingUserOption(
+                            userId = u.id,
+                            fullName = cleanName,
+                            designation = cleanDesignation
+                        )
+                    }
+                }
+            }
+            val ownerName = defaultOfficerName.trim().ifBlank { DesignationCatalog.OWNER }
+            val hasOwnerInUsers = deduped.values.any {
+                DesignationCatalog.isOwnerDesignation(it.designation)
+            }
+            if (!hasOwnerInUsers && !deduped.containsKey(ownerName.lowercase())) {
+                val combined = mutableListOf(
+                    TravelingUserOption(
+                        userId = "",
+                        fullName = ownerName,
+                        designation = DesignationCatalog.OWNER
+                    )
+                )
+                combined.addAll(deduped.values)
+                combined
+            } else {
+                deduped.values.sortedByDescending {
+                    DesignationCatalog.isOwnerDesignation(it.designation)
+                }
+            }
+        }
+    }
+
+    var activeId by rememberSaveable(selectionVersion, initialRecord.id) { mutableStateOf(currentRecord.id) }
+    var activeCell by remember(selectionVersion, initialRecord.id) { mutableStateOf<ActiveTravelCell?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var showMonthMenu by remember { mutableStateOf(false) }
+    var showPdfChooser by remember { mutableStateOf(false) }
     var userZoom by rememberSaveable { mutableFloatStateOf(1.0f) }
 
-    var officerName by rememberSaveable(initialRecord.id) {
-        mutableStateOf(initialRecord.officerName.ifBlank { defaultOfficerName })
+    var officerName by rememberSaveable(selectionVersion, initialRecord.id) {
+        mutableStateOf(currentRecord.officerName.ifBlank { defaultOfficerName })
     }
-    var designation by rememberSaveable(initialRecord.id) {
-        mutableStateOf(initialRecord.designation.ifBlank { defaultDesignation.uppercase() })
+    var designation by rememberSaveable(selectionVersion, initialRecord.id) {
+        mutableStateOf(currentRecord.designation.ifBlank { defaultDesignation.uppercase() })
     }
-    var monthNumber by rememberSaveable(initialRecord.id) { mutableIntStateOf(initialRecord.monthNumber) }
-    var yearNumber by rememberSaveable(initialRecord.id) { mutableIntStateOf(initialRecord.yearNumber) }
-    var monthYearLabel by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.monthYearLabel) }
-    var photoPath by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.photoPath) }
+    var monthNumber by rememberSaveable(selectionVersion, initialRecord.id) { mutableIntStateOf(currentRecord.monthNumber) }
+    var yearNumber by rememberSaveable(selectionVersion, initialRecord.id) { mutableIntStateOf(currentRecord.yearNumber) }
+    var monthYearLabel by rememberSaveable(selectionVersion, initialRecord.id) { mutableStateOf(currentRecord.monthYearLabel) }
+    var photoPath by rememberSaveable(selectionVersion, initialRecord.id) { mutableStateOf(currentRecord.photoPath) }
 
-    val dayRows = remember(initialRecord.id) {
+    val dayRows = remember(selectionVersion, initialRecord.id) {
         mutableStateListOf<TravelDayRowUi>().apply {
-            addAll(initialRecord.days.map { TravelDayRowUi.fromEntry(it) })
+            addAll(currentRecord.days.map { TravelDayRowUi.fromEntry(it) })
+        }
+    }
+
+    LaunchedEffect(allSheets, currentRecord.id) {
+        val id = currentRecord.id
+        if (id.isNotBlank() && !isSaving && activeCell == null) {
+            val remote = allSheets.firstOrNull { it.id == id }
+            if (remote != null && remote.updatedAtMillis > currentRecord.updatedAtMillis) {
+                currentRecord = remote
+                officerName = remote.officerName.ifBlank { defaultOfficerName }
+                designation = remote.designation.ifBlank { defaultDesignation.uppercase() }
+                monthNumber = remote.monthNumber
+                yearNumber = remote.yearNumber
+                monthYearLabel = remote.monthYearLabel
+                photoPath = remote.photoPath
+                dayRows.clear()
+                dayRows.addAll(remote.days.map { TravelDayRowUi.fromEntry(it) })
+            }
         }
     }
 
@@ -286,7 +375,7 @@ fun TravelingSheetFormScreen(
         dayRows.addAll(regenerated.map { TravelDayRowUi.fromEntry(it) })
     }
 
-    fun buildRecord(): TravelingSheetRecord = initialRecord.copy(
+    fun buildRecord(): TravelingSheetRecord = currentRecord.copy(
         id = activeId,
         officerName = officerName.trim(),
         designation = designation.trim().ifEmpty { "ASM" },
@@ -298,6 +387,22 @@ fun TravelingSheetFormScreen(
         photoPath = photoPath,
         days = dayRows.map { it.toEntry() }
     )
+
+    fun downloadPdf() {
+        activeCell = null
+        scope.launch {
+            try {
+                val (_, savedAt) = TravelingSheetPdfGenerator.downloadPdf(
+                    context = context,
+                    record = buildRecord(),
+                    logoPath = companyLogoPath
+                )
+                snackbarHostState.showSnackbar("PDF saved to $savedAt")
+            } catch (e: Exception) {
+                snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF download failed")
+            }
+        }
+    }
 
     fun sharePdf() {
         activeCell = null
@@ -400,7 +505,7 @@ fun TravelingSheetFormScreen(
                             }
                         }
                         IconButton(
-                            onClick = { sharePdf() },
+                            onClick = { showPdfChooser = true },
                             modifier = Modifier.testTag("tr_form_share_pdf_button")
                         ) {
                             Icon(
@@ -409,8 +514,145 @@ fun TravelingSheetFormScreen(
                                 tint = TargetBlue
                             )
                         }
+                        if (isAdmin && onOpenAllSheets != null) {
+                            IconButton(
+                                onClick = onOpenAllSheets,
+                                modifier = Modifier.testTag("tr_all_sheets_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.List,
+                                    contentDescription = stringResource(R.string.ts_all_sheets_btn),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    if (isAdmin && userOptions.isNotEmpty()) {
+                        val selectedOption = userOptions.firstOrNull { opt ->
+                            (currentRecord.userId.isNotBlank() && opt.userId == currentRecord.userId) ||
+                                (currentRecord.userId.isBlank() && opt.userId.isBlank() &&
+                                    (currentRecord.officerName.isBlank() || currentRecord.officerName.equals(opt.fullName, ignoreCase = true)))
+                        } ?: userOptions.firstOrNull { opt ->
+                            opt.fullName.equals(officerName, ignoreCase = true)
+                        } ?: userOptions.first()
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = TargetBlue.copy(alpha = 0.09f),
+                                    border = BorderStroke(1.dp, TargetBlue.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .widthIn(min = 140.dp, max = 340.dp)
+                                        .heightIn(min = 38.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { showUserDropdown = true }
+                                        .testTag("tr_user_dropdown_selector")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Person,
+                                            contentDescription = null,
+                                            tint = TargetBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = selectedOption.fullName,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDropDown,
+                                            contentDescription = null,
+                                            tint = TargetBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                DropdownMenu(
+                                    expanded = showUserDropdown,
+                                    onDismissRequest = { showUserDropdown = false }
+                                ) {
+                                    userOptions.forEach { option ->
+                                        val isSelected = option.userId == selectedOption.userId &&
+                                            option.fullName.equals(selectedOption.fullName, ignoreCase = true)
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = option.fullName,
+                                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                            fontSize = 13.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = option.designation,
+                                                            fontSize = 11.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    if (isSelected) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = TargetBlue,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            onClick = {
+                                                showUserDropdown = false
+                                                val matched = allSheets.firstOrNull { s ->
+                                                    (option.userId.isNotBlank() && s.userId == option.userId) ||
+                                                        (option.userId.isBlank() && s.userId.isBlank() &&
+                                                            s.officerName.equals(option.fullName, ignoreCase = true)) ||
+                                                        (option.fullName.isNotBlank() &&
+                                                            s.officerName.equals(option.fullName, ignoreCase = true))
+                                                }
+                                                val baseSheet = matched ?: TravelingSheetRecord(
+                                                    userId = option.userId,
+                                                    officerName = option.fullName,
+                                                    designation = option.designation.uppercase()
+                                                )
+                                                val nextSheet = if (baseSheet.userId.isBlank() && option.userId.isNotBlank()) {
+                                                    baseSheet.copy(userId = option.userId)
+                                                } else baseSheet
+                                                activeCell = null
+                                                currentRecord = nextSheet
+                                                selectionVersion++
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                 }
             }
         },
@@ -426,7 +668,7 @@ fun TravelingSheetFormScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
-                            onClick = { sharePdf() },
+                            onClick = { showPdfChooser = true },
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.2.dp, TargetBlue),
                             modifier = Modifier.height(48.dp)
@@ -528,16 +770,16 @@ fun TravelingSheetFormScreen(
             Row(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
-                        .width(sdp(100f))
+                        .width(sdp(88f))
                         .height(sdp(38f))
                         .border(borderW, FormSheetBorder)
                         .background(Color.White)
-                        .padding(horizontal = sdp(6f)),
+                        .padding(horizontal = sdp(5f)),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     Text(
                         text = "OFFICER NAME -",
-                        fontSize = ssp(9.8f),
+                        fontSize = ssp(9.4f),
                         fontWeight = FontWeight.ExtraBold,
                         color = FormSheetDarkText,
                         maxLines = 1
@@ -549,15 +791,16 @@ fun TravelingSheetFormScreen(
                     placeholder = "OFFICER NAME",
                     height = sdp(38f),
                     scale = s,
+                    maxLines = 1,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveTravelCell.OfficerName },
                     onValueChange = { officerName = it },
                     onNext = { activeCell = ActiveTravelCell.OfficerName.nextCell(dayRows.size) },
-                    modifier = Modifier.weight(1.6f).testTag("tr_officer_input")
+                    modifier = Modifier.weight(1.9f).testTag("tr_officer_input")
                 )
                 Box(
                     modifier = Modifier
-                        .width(sdp(88f))
+                        .width(sdp(78f))
                         .height(sdp(38f))
                         .border(borderW, FormSheetBorder)
                         .background(Color.White)
@@ -566,7 +809,7 @@ fun TravelingSheetFormScreen(
                 ) {
                     Text(
                         text = "DESIGNATION -",
-                        fontSize = ssp(9.4f),
+                        fontSize = ssp(9.0f),
                         fontWeight = FontWeight.ExtraBold,
                         color = FormSheetDarkText,
                         maxLines = 1
@@ -578,15 +821,16 @@ fun TravelingSheetFormScreen(
                     placeholder = "ASM",
                     height = sdp(38f),
                     scale = s,
+                    maxLines = 1,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveTravelCell.Designation },
                     onValueChange = { designation = it },
                     onNext = { activeCell = ActiveTravelCell.Designation.nextCell(dayRows.size) },
-                    modifier = Modifier.width(sdp(76f))
+                    modifier = Modifier.width(sdp(72f))
                 )
                 Box(
                     modifier = Modifier
-                        .width(sdp(52f))
+                        .width(sdp(46f))
                         .height(sdp(38f))
                         .border(borderW, FormSheetBorder)
                         .background(Color.White)
@@ -595,7 +839,7 @@ fun TravelingSheetFormScreen(
                 ) {
                     Text(
                         text = "DATE -",
-                        fontSize = ssp(9.8f),
+                        fontSize = ssp(9.4f),
                         fontWeight = FontWeight.ExtraBold,
                         color = FormSheetDarkText,
                         maxLines = 1
@@ -607,11 +851,12 @@ fun TravelingSheetFormScreen(
                     placeholder = "DECEMBER 2026",
                     height = sdp(38f),
                     scale = s,
+                    maxLines = 1,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveTravelCell.MonthLabel },
                     onValueChange = { monthYearLabel = it },
                     onNext = { activeCell = ActiveTravelCell.MonthLabel.nextCell(dayRows.size) },
-                    modifier = Modifier.width(sdp(116f))
+                    modifier = Modifier.width(sdp(108f))
                 )
             }
 
@@ -895,7 +1140,7 @@ fun TravelingSheetFormScreen(
                     .fillMaxWidth()
                     .border(borderW, FormSheetBorder)
                     .background(Color.White)
-                    .padding(horizontal = sdp(28f), vertical = sdp(18f)),
+                    .padding(horizontal = sdp(20f), vertical = sdp(18f)),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(
@@ -905,8 +1150,11 @@ fun TravelingSheetFormScreen(
                     Text(
                         text = officerName.trim().uppercase(),
                         color = FormSheetDarkText,
-                        fontSize = ssp(11f),
-                        fontWeight = FontWeight.ExtraBold
+                        fontSize = ssp(10.5f),
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(sdp(8f)))
                     HorizontalDivider(thickness = (1.2f * s).coerceAtLeast(0.8f).dp, color = FormSheetDarkText)
@@ -915,10 +1163,11 @@ fun TravelingSheetFormScreen(
                         text = "OFFICER SIGNATURE",
                         color = FormSheetDarkText,
                         fontSize = ssp(10f),
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
                     )
                 }
-                Spacer(modifier = Modifier.width(sdp(36f)))
+                Spacer(modifier = Modifier.width(sdp(28f)))
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -926,8 +1175,9 @@ fun TravelingSheetFormScreen(
                     Text(
                         text = "DIRECTOR / MD",
                         color = FormSheetDarkText,
-                        fontSize = ssp(11f),
-                        fontWeight = FontWeight.ExtraBold
+                        fontSize = ssp(10.5f),
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
                     )
                     Spacer(modifier = Modifier.height(sdp(8f)))
                     HorizontalDivider(thickness = (1.2f * s).coerceAtLeast(0.8f).dp, color = FormSheetDarkText)
@@ -936,13 +1186,23 @@ fun TravelingSheetFormScreen(
                         text = "AUTHORIZED SIGNATORY",
                         color = FormSheetDarkText,
                         fontSize = ssp(10f),
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(sdp(20f)))
         }
+    }
+
+    if (showPdfChooser) {
+        PdfActionChooserDialog(
+            title = "Traveling Sheet PDF",
+            onDownloadPdf = { downloadPdf() },
+            onSharePdf = { sharePdf() },
+            onDismiss = { showPdfChooser = false }
+        )
     }
 }
 

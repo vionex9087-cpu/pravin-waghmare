@@ -16,6 +16,12 @@ data class TravelingSheetEntity(
     val monthYearLabel: String,
     val photoPath: String,
     val daysJson: String,
+    val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
+    val syncError: String = "",
+    val ownerUid: String = "",
+    val updatedByName: String = "",
+    val isDeleted: Boolean = false,
+    val syncedAtMillis: Long = 0L,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )
@@ -57,6 +63,12 @@ fun TravelingSheetEntity.toDomain(): TravelingSheetRecord {
         monthYearLabel = monthYearLabel,
         photoPath = photoPath,
         days = parsedDays,
+        syncStatus = syncStatus,
+        syncError = syncError,
+        ownerUid = ownerUid,
+        updatedByName = updatedByName,
+        isDeleted = isDeleted,
+        syncedAtMillis = syncedAtMillis,
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis
     )
@@ -94,6 +106,12 @@ fun TravelingSheetRecord.toEntity(resolvedId: String, createdAt: Long, updatedAt
         },
         photoPath = photoPath,
         daysJson = jsonArray.toString(),
+        syncStatus = syncStatus,
+        syncError = syncError,
+        ownerUid = ownerUid,
+        updatedByName = updatedByName,
+        isDeleted = isDeleted,
+        syncedAtMillis = syncedAtMillis,
         createdAtMillis = createdAt,
         updatedAtMillis = updatedAt
     )

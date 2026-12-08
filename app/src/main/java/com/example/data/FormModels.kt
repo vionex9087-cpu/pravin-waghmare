@@ -39,6 +39,12 @@ data class UserFormRecord(
     val allowedModuleIds: String = "",
     val isOwnerAdmin: Boolean = false,
     val photoPath: String = "",
+    val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
+    val syncError: String = "",
+    val ownerUid: String = "",
+    val updatedByName: String = "",
+    val isDeleted: Boolean = false,
+    val syncedAtMillis: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
@@ -79,6 +85,12 @@ data class DealerFormRecord(
     val remarks: String = "",
     val officerName: String = "",
     val photoPath: String = "",
+    val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
+    val syncError: String = "",
+    val ownerUid: String = "",
+    val updatedByName: String = "",
+    val isDeleted: Boolean = false,
+    val syncedAtMillis: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 )

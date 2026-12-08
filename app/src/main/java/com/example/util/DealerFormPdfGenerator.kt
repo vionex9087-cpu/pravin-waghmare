@@ -20,8 +20,52 @@ object DealerFormPdfGenerator {
     private const val PAGE_WIDTH = 595
     private const val PAGE_HEIGHT = 842
 
-    suspend fun generateAndSharePdf(context: Context, record: DealerFormRecord, logoPath: String = "") {
-        val file = withContext(Dispatchers.IO) {
+    fun parseSecurityChequeNumbers(raw: String): Pair<String, String> {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return "" to ""
+        val stripped = cleaned
+            .replace(Regex("(?i)\\b[12]\\)\\s*che\\.?\\s*no\\.?\\s*\\.?\\s*"), " ")
+            .replace("&", ",")
+            .replace("/", ",")
+            .replace(";", ",")
+        val parts = stripped.split(",")
+            .flatMap { token ->
+                val t = token.trim().trimEnd('.')
+                if (t.contains(" ")) t.split(Regex("\\s+")) else listOf(t)
+            }
+            .map { it.trim().trimEnd('.') }
+            .filter { it.isNotEmpty() }
+        return when {
+            parts.isEmpty() -> "" to ""
+            parts.size == 1 -> parts[0] to ""
+            else -> parts[0] to parts[1]
+        }
+    }
+
+    fun formatSecurityChequeText(cheque1: String, cheque2: String): String {
+        val c1 = cheque1.trim().trimEnd('.')
+        val c2 = cheque2.trim().trimEnd('.')
+        return when {
+            c1.isNotEmpty() && c2.isNotEmpty() -> "1) Che. No . $c1 & 2) Che. No . $c2."
+            c1.isNotEmpty() -> "1) Che. No . $c1."
+            c2.isNotEmpty() -> "1) Che. No . $c2."
+            else -> ""
+        }
+    }
+
+    fun formatChequeForDisplay(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val (c1, c2) = parseSecurityChequeNumbers(trimmed)
+        return if (c1.isNotEmpty() || c2.isNotEmpty()) {
+            formatSecurityChequeText(c1, c2)
+        } else {
+            trimmed
+        }
+    }
+
+    suspend fun generatePdfFile(context: Context, record: DealerFormRecord, logoPath: String = ""): File {
+        return withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "dealer_forms").apply { mkdirs() }
             val safeName = record.dealerCode.ifBlank { "Dealer" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
             val targetFile = File(dir, "Dealer_${safeName}.pdf")
@@ -34,32 +78,30 @@ object DealerFormPdfGenerator {
             val margin = 20f
             val contentW = PAGE_WIDTH - margin * 2
 
-            val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#16A34A") }
-            val orangePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B") }
             val coralBg = Paint().apply { color = Color.parseColor("#EF7A7A") }
             val emeraldBg = Paint().apply { color = Color.parseColor("#10B981") }
-            val slateBg = Paint().apply { color = Color.parseColor("#64748B") }
+            val slateBg = Paint().apply { color = Color.parseColor("#475569") }
             val yellowNoteBg = Paint().apply { color = Color.parseColor("#FEFCE8") }
             val darkBadgeBg = Paint().apply { color = Color.parseColor("#0F172A") }
 
             val borderPaint = Paint().apply {
                 color = Color.parseColor("#1E293B")
                 style = Paint.Style.STROKE
-                strokeWidth = 0.85f
+                strokeWidth = 0.9f
             }
             val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#0B0F17")
-                textSize = 7.8f
+                color = Color.parseColor("#090D16")
+                textSize = 8.0f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#0B0F17")
-                textSize = 8.2f
+                color = Color.parseColor("#090D16")
+                textSize = 8.5f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val redValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#C62828")
-                textSize = 8.5f
+                textSize = 8.8f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val whiteBannerText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -69,30 +111,30 @@ object DealerFormPdfGenerator {
                 textAlign = Paint.Align.CENTER
             }
 
-            var y = 24f
+            var y = 20f
 
             // Logo left
-            PdfLogoHelper.drawCompanyLogo(canvas, logoPath, 24f, y - 2f, 64f, 48f)
+            PdfLogoHelper.drawCompanyLogo(context, canvas, logoPath, 20f, y - 2f, 104f, 60f)
 
             // Company center
-            val centerX = 286f
+            val centerX = 308f
             val headerTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#C62828")
-                textSize = 16.5f
+                textSize = 15.5f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText("BLACKWORM AGRITECH PVT LTD", centerX, y + 14f, headerTitle)
             val taglinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#EA580C")
-                textSize = 7.2f
+                textSize = 7.4f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText("AGRICULTURE WITH NEW PERSPECTIVE", centerX, y + 24f, taglinePaint)
             val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#0F172A")
-                textSize = 7.2f
+                color = Color.parseColor("#090D16")
+                textSize = 7.3f
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText("CIN : U01409PN2022PTC217246, GST No. 27AALCB3069J1ZC", centerX, y + 35f, subPaint)
@@ -100,9 +142,9 @@ object DealerFormPdfGenerator {
             canvas.drawText("+91 7798716201      •      blackwormagritechpvtltd@gmail.com", centerX, y + 54f, subPaint)
 
             // Photo box top-right
-            val photoLeft = PAGE_WIDTH - margin - 76f
+            val photoLeft = PAGE_WIDTH - margin - 72f
             val photoTop = y - 2f
-            val photoRect = Rect(photoLeft.toInt(), photoTop.toInt(), (photoLeft + 76f).toInt(), (photoTop + 76f).toInt())
+            val photoRect = Rect(photoLeft.toInt(), photoTop.toInt(), (photoLeft + 72f).toInt(), (photoTop + 70f).toInt())
             canvas.drawRect(photoRect, borderPaint)
             val bmp = PhotoStorageHelper.decodeScaledBitmap(record.photoPath, 256)
             if (bmp != null) {
@@ -113,10 +155,10 @@ object DealerFormPdfGenerator {
                     textSize = 6.2f
                     textAlign = Paint.Align.CENTER
                 }
-                canvas.drawText("CAMERA / GALLERY", photoLeft + 38f, photoTop + 40f, pTxt)
+                canvas.drawText("CAMERA / GALLERY", photoLeft + 36f, photoTop + 37f, pTxt)
             }
 
-            y += 78f
+            y += 72f
 
             // Title + DEALER DATA banners
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 20f, coralBg)
@@ -126,59 +168,61 @@ object DealerFormPdfGenerator {
 
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 18f, emeraldBg)
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 18f, borderPaint)
-            canvas.drawText("DEALER DATA", PAGE_WIDTH / 2f, y + 12f, whiteBannerText.apply { textSize = 8.5f })
+            canvas.drawText("DEALER DATA", PAGE_WIDTH / 2f, y + 12.2f, Paint(whiteBannerText).apply { textSize = 8.6f })
             y += 18f
 
             val halfW = contentW * 0.50f
             val lW = contentW * 0.21f
-            val vW = contentW * 0.29f
             val rowH = 22f
 
             fun drawSplitRow(
                 l1: String, v1: String,
                 l2: String, v2: String,
+                v1Paint: Paint = valuePaint,
                 v2Paint: Paint = valuePaint
             ) {
                 val x1 = margin + lW
                 val x2 = margin + halfW
                 val x3 = x2 + lW
+                val x4 = PAGE_WIDTH - margin
                 canvas.drawRect(margin, y, x1, y + rowH, borderPaint)
                 canvas.drawRect(x1, y, x2, y + rowH, borderPaint)
                 canvas.drawRect(x2, y, x3, y + rowH, borderPaint)
-                canvas.drawRect(x3, y, PAGE_WIDTH - margin, y + rowH, borderPaint)
+                canvas.drawRect(x3, y, x4, y + rowH, borderPaint)
 
-                canvas.drawText(l1, margin + 6f, y + 14f, labelPaint)
-                canvas.drawText(v1.take(24), x1 + 6f, y + 14f, valuePaint)
-                canvas.drawText(l2, x2 + 6f, y + 14f, labelPaint)
-                canvas.drawText(v2.take(24), x3 + 6f, y + 14f, v2Paint)
+                PdfExportHelper.drawFittedTextInBox(canvas, l1, margin, y, lW, rowH, labelPaint, horizontalPadding = 5f, minTextSize = 6.2f)
+                PdfExportHelper.drawFittedTextInBox(canvas, v1, x1, y, x2 - x1, rowH, v1Paint, horizontalPadding = 5f, minTextSize = 6.0f)
+                PdfExportHelper.drawFittedTextInBox(canvas, l2, x2, y, lW, rowH, labelPaint, horizontalPadding = 5f, minTextSize = 6.2f)
+                PdfExportHelper.drawFittedTextInBox(canvas, v2, x3, y, x4 - x3, rowH, v2Paint, horizontalPadding = 5f, minTextSize = 6.0f)
                 y += rowH
             }
 
             fun drawFullRow(label: String, value: String) {
-                canvas.drawRect(margin, y, margin + lW, y + rowH, borderPaint)
-                canvas.drawRect(margin + lW, y, PAGE_WIDTH - margin, y + rowH, borderPaint)
-                canvas.drawText(label, margin + 6f, y + 14f, labelPaint)
-                canvas.drawText(value.take(66), margin + lW + 6f, y + 14f, valuePaint)
+                val x1 = margin + lW
+                val x2 = PAGE_WIDTH - margin
+                canvas.drawRect(margin, y, x1, y + rowH, borderPaint)
+                canvas.drawRect(x1, y, x2, y + rowH, borderPaint)
+                PdfExportHelper.drawFittedTextInBox(canvas, label, margin, y, lW, rowH, labelPaint, horizontalPadding = 5f, minTextSize = 6.2f)
+                PdfExportHelper.drawFittedTextInBox(canvas, value, x1, y, x2 - x1, rowH, valuePaint, horizontalPadding = 5f, minTextSize = 6.0f)
                 y += rowH
             }
 
             drawSplitRow("CENTER -", record.center, "DATE -", record.formDate)
-            drawSplitRow("", "", "CODE (AUTO SERIAL)", record.dealerCode, v2Paint = redValuePaint)
-            drawSplitRow("", "", "VILLAGE", record.village)
-            drawSplitRow("", "", "DEPOSIT", record.deposit)
+            drawSplitRow("DEALER CODE -", record.dealerCode, "D.O.B. -", record.dob, v1Paint = redValuePaint)
             drawFullRow("FIRM NAME -", record.firmName)
             drawFullRow("PROPRIETOR NAME -", record.proprietorName)
-            drawSplitRow("CONTACT -", record.contact, "STATE", record.state)
-            drawSplitRow("E-MAIL ID -", record.emailId, "TALUKA", record.taluka)
-            drawSplitRow("RESPONSIBLE PERSON -", record.responsiblePerson, "CONTACT", record.responsibleContact)
-            drawSplitRow("AADHAAR NO -", record.aadhaarNo, "DISTRICT", record.district)
-            drawSplitRow("PAN NO -", record.panNo, "D.O.B.", record.dob)
-            drawSplitRow("GST NO -", record.gstNo, "PIN CODE", record.pinCode)
+            drawSplitRow("CONTACT -", record.contact, "E-MAIL ID -", record.emailId)
+            drawSplitRow("RESPONSIBLE PERSON -", record.responsiblePerson, "RESP. CONTACT -", record.responsibleContact)
+            drawSplitRow("STATE -", record.state, "DISTRICT -", record.district)
+            drawSplitRow("TEHSIL -", record.taluka, "VILLAGE -", record.village)
+            drawFullRow("PIN CODE -", record.pinCode)
+            drawSplitRow("AADHAAR NO -", record.aadhaarNo, "PAN NO -", record.panNo)
+            drawFullRow("GST NO -", record.gstNo)
 
             // DEPOSIT DETAILS banner
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 18f, emeraldBg)
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 18f, borderPaint)
-            canvas.drawText("DEPOSIT DETAILS", PAGE_WIDTH / 2f, y + 12f, whiteBannerText)
+            canvas.drawText("DEPOSIT DETAILS", PAGE_WIDTH / 2f, y + 12.2f, Paint(whiteBannerText).apply { textSize = 8.6f })
             y += 18f
 
             drawSplitRow("DEPOSIT AMOUNT -", record.depositAmount, "PAYMENT MODE -", record.depositMode)
@@ -187,7 +231,7 @@ object DealerFormPdfGenerator {
             // BANK DETAILS banner
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 18f, emeraldBg)
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 18f, borderPaint)
-            canvas.drawText("BANK DETAILS", PAGE_WIDTH / 2f, y + 12f, whiteBannerText)
+            canvas.drawText("BANK DETAILS", PAGE_WIDTH / 2f, y + 12.2f, Paint(whiteBannerText).apply { textSize = 8.6f })
             y += 18f
 
             drawFullRow("BANK NAME -", record.bankName)
@@ -199,7 +243,7 @@ object DealerFormPdfGenerator {
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 16f, borderPaint)
             val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#854D0E")
-                textSize = 6.8f
+                textSize = 6.9f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
                 textAlign = Paint.Align.CENTER
             }
@@ -211,18 +255,18 @@ object DealerFormPdfGenerator {
             )
             y += 16f
 
-            drawFullRow("CHEQUE NO -", record.chequeNo)
+            drawFullRow("CHEQUE NO -", formatChequeForDisplay(record.chequeNo))
 
             // DECLARATION banner
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 18f, slateBg)
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + 18f, borderPaint)
-            canvas.drawText("DECLARATION", PAGE_WIDTH / 2f, y + 12f, whiteBannerText)
+            canvas.drawText("DECLARATION", PAGE_WIDTH / 2f, y + 12.2f, Paint(whiteBannerText).apply { textSize = 8.6f })
             y += 18f
 
-            val declH = 104f
+            val declH = 98f
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + declH, borderPaint)
             val declPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#0F172A")
+                color = Color.parseColor("#090D16")
                 textSize = 7.4f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
             }
@@ -232,50 +276,119 @@ object DealerFormPdfGenerator {
                 "CONCEALED ANY MATERIAL / INFORMATION OR GIVEN ANY FALSE DETAILS, OUR APPOINTMENT SHALL BE LIABLE TO SUMMARY TERMINATION",
                 "WITHOUT NOTICE OR COMPENSATION."
             )
-            var ty = y + 16f
+            var ty = y + 15f
             lines.forEach { line ->
                 canvas.drawText(line, margin + 10f, ty, declPaint)
                 ty += 11f
             }
 
-            canvas.drawText("VILLAGE - ${record.village.ifBlank { record.place }}", margin + 10f, y + declH - 22f, labelPaint)
-            canvas.drawText("DATE - ${record.signDateTime}", margin + 10f, y + declH - 9f, labelPaint)
+            val declVillage = record.village.ifBlank { record.place }
+            val declDate = record.signDateTime.ifBlank { record.formDate }
+            PdfExportHelper.drawFittedTextInBox(
+                canvas = canvas,
+                text = "VILLAGE - $declVillage",
+                left = margin + 8f,
+                top = y + declH - 36f,
+                width = contentW - 170f,
+                height = 14f,
+                basePaint = labelPaint,
+                horizontalPadding = 2f,
+                minTextSize = 6.5f
+            )
+            PdfExportHelper.drawFittedTextInBox(
+                canvas = canvas,
+                text = "DATE - $declDate",
+                left = margin + 8f,
+                top = y + declH - 20f,
+                width = contentW - 170f,
+                height = 14f,
+                basePaint = labelPaint,
+                horizontalPadding = 2f,
+                minTextSize = 6.5f
+            )
 
-            val propSigLineX1 = PAGE_WIDTH - margin - 135f
+            val propSigLineX1 = PAGE_WIDTH - margin - 140f
             val propSigLineX2 = PAGE_WIDTH - margin - 14f
             canvas.drawLine(propSigLineX1, y + declH - 20f, propSigLineX2, y + declH - 20f, borderPaint)
             val sigCenter = (propSigLineX1 + propSigLineX2) / 2f
-            canvas.drawText("PROPRIETOR SIGN", sigCenter, y + declH - 8f, labelPaint.apply { textAlign = Paint.Align.CENTER })
-            labelPaint.textAlign = Paint.Align.LEFT
+            canvas.drawText("PROPRIETOR SIGN", sigCenter, y + declH - 8f, Paint(labelPaint).apply { textAlign = Paint.Align.CENTER })
 
-            y += declH + 10f
+            y += declH + 14f
 
-            // FOR OFFICE USE + REMARKS inline
-            canvas.drawRect(margin, y, margin + 68f, y + 15f, darkBadgeBg)
-            canvas.drawText("FOR OFFICE USE", margin + 34f, y + 10.5f, whiteBannerText.apply { textSize = 7f })
-            canvas.drawText("REMARKS :- ${record.remarks.take(65)}", margin + 78f, y + 10.5f, labelPaint)
-            y += 28f
+            // FOR OFFICE USE + Remarks box
+            val officeBadgeW = 84f
+            val remarkBoxH = 22f
+            canvas.drawRect(margin, y, margin + officeBadgeW, y + remarkBoxH, darkBadgeBg)
+            canvas.drawRect(margin, y, margin + officeBadgeW, y + remarkBoxH, borderPaint)
+            canvas.drawText("FOR OFFICE USE", margin + officeBadgeW / 2f, y + 13.8f, Paint(whiteBannerText).apply { textSize = 7.3f })
 
-            val offLineX1 = PAGE_WIDTH - margin - 150f
+            val remarkLeft = margin + officeBadgeW + 6f
+            canvas.drawRect(remarkLeft, y, PAGE_WIDTH - margin, y + remarkBoxH, borderPaint)
+            val cleanRemark = record.remarks.trim()
+            if (cleanRemark.isNotEmpty()) {
+                PdfExportHelper.drawFittedTextInBox(
+                    canvas = canvas,
+                    text = cleanRemark,
+                    left = remarkLeft,
+                    top = y,
+                    width = (PAGE_WIDTH - margin) - remarkLeft,
+                    height = remarkBoxH,
+                    basePaint = valuePaint,
+                    horizontalPadding = 6f,
+                    minTextSize = 6.0f
+                )
+            } else {
+                val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#64748B")
+                    textSize = 7.6f
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
+                }
+                canvas.drawText("Remarks", remarkLeft + 8f, y + 14f, hintPaint)
+            }
+
+            // Extra breathing space above Officer signature, Officer Name cleanly above line without box
+            y += remarkBoxH + 38f
+
+            val offLineX1 = PAGE_WIDTH - margin - 176f
             val offLineX2 = PAGE_WIDTH - margin - 10f
             val offCenter = (offLineX1 + offLineX2) / 2f
-            canvas.drawText(record.officerName.uppercase(), offCenter, y + 12f, valuePaint.apply { textAlign = Paint.Align.CENTER })
-            canvas.drawLine(offLineX1, y + 17f, offLineX2, y + 17f, borderPaint)
-            canvas.drawText("OFFICER NAME & SIGNATURE", offCenter, y + 27f, labelPaint.apply { textAlign = Paint.Align.CENTER })
+            val offDisplay = record.officerName.trim().uppercase()
+            if (offDisplay.isNotEmpty()) {
+                PdfExportHelper.drawFittedTextInBox(
+                    canvas = canvas,
+                    text = offDisplay,
+                    left = offLineX1,
+                    top = y - 4f,
+                    width = offLineX2 - offLineX1,
+                    height = 18f,
+                    basePaint = valuePaint,
+                    horizontalPadding = 4f,
+                    minTextSize = 6.0f,
+                    centered = true
+                )
+            }
+            canvas.drawLine(offLineX1, y + 16f, offLineX2, y + 16f, borderPaint)
+            canvas.drawText("OFFICER NAME & SIGNATURE", offCenter, y + 27f, Paint(labelPaint).apply { textAlign = Paint.Align.CENTER })
 
             document.finishPage(page)
             FileOutputStream(targetFile).use { out -> document.writeTo(out) }
             document.close()
             targetFile
         }
+    }
 
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Dealership Application #${record.dealerCode} - ${record.firmName}")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(shareIntent, "Share Dealer Form PDF"))
+    suspend fun downloadPdf(context: Context, record: DealerFormRecord, logoPath: String = ""): Pair<android.net.Uri, String> {
+        val file = generatePdfFile(context, record, logoPath)
+        return PdfExportHelper.savePdfToDownloads(context, file, file.name)
+    }
+
+    suspend fun generateAndSharePdf(context: Context, record: DealerFormRecord, logoPath: String = "") {
+        val file = generatePdfFile(context, record, logoPath)
+        PdfExportHelper.sharePdfFile(
+            context = context,
+            pdfFile = file,
+            subject = "Dealership Application #${record.dealerCode} - ${record.firmName}",
+            chooserTitle = "Share Dealer Form PDF"
+        )
     }
 }

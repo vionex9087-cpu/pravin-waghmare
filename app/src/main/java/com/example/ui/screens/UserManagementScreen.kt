@@ -23,7 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.PersonAdd
+import com.example.ui.icons.CloudDone
+import com.example.ui.icons.CloudOff
+import com.example.ui.icons.PersonAdd
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Button
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.SyncOverviewState
 import com.example.data.UserFormRecord
 import com.example.ui.components.BlackwormBottomBar
 import com.example.ui.model.BottomNavTab
@@ -71,6 +74,8 @@ fun UserManagementScreen(
     isAdmin: Boolean,
     allowedModuleIds: Set<String>?,
     formsState: UiState<List<UserFormRecord>>,
+    syncOverview: SyncOverviewState = SyncOverviewState(),
+    onOpenSyncCenter: () -> Unit = {},
     onBack: () -> Unit,
     onOpenFullProfileForm: (UserFormRecord?) -> Unit,
     onSelectBottomTab: (BottomNavTab) -> Unit
@@ -247,6 +252,42 @@ fun UserManagementScreen(
                                 .fillMaxSize()
                                 .widthIn(max = 720.dp)
                         ) {
+                            if (isAdmin) {
+                                Surface(
+                                    onClick = onOpenSyncCenter,
+                                    color = if (syncOverview.isCloudLinked) UserFormGreenBg else BrandCrimson.copy(alpha = 0.08f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("user_management_cloud_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (syncOverview.isCloudLinked) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
+                                            contentDescription = null,
+                                            tint = if (syncOverview.isCloudLinked) UserFormGreen else BrandCrimson,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = if (syncOverview.isCloudLinked) {
+                                                "Company Team Cloud Active (${allUsers.size} staff) • Add Gmail ID in User Form for instant phone sign-in."
+                                            } else {
+                                                "Tap here to connect Company Cloud Sync before employees sign in on new phones."
+                                            },
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (syncOverview.isCloudLinked) UserFormGreen else BrandCrimsonDark,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
                             if (isAdmin || allUsers.size > 1) {
                                 Surface(color = MaterialTheme.colorScheme.surface) {
                                     OutlinedTextField(

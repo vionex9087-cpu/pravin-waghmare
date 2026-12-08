@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,17 +24,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import com.example.ui.icons.Visibility
+import com.example.ui.icons.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -47,34 +51,39 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.UserProfile
+import com.example.ui.components.AutoFitSingleLineText
 import com.example.ui.components.BlackwormLogoMark
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.BrandCrimsonDark
+import com.example.ui.theme.PriceListSky
+import com.example.ui.viewmodel.GoogleSignInOutcome
 import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
-    userProfile: UserProfile,
-    onSetupOwner: (fullName: String, loginId: String, password: String, (Result<Unit>) -> Unit) -> Unit,
-    onLoginWithCredentials: (loginId: String, password: String, (Result<String>) -> Unit) -> Unit
+    onLogin: (Context, loginId: String, password: String, (Result<String>) -> Unit) -> Unit,
+    onSignInWithPhoneEmail: (Context, (Result<GoogleSignInOutcome>) -> Unit) -> Unit
 ) {
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var ownerName by rememberSaveable { mutableStateOf(userProfile.fullName) }
-    var loginId by rememberSaveable { mutableStateOf(if (!userProfile.hasOwnerCredentials) "owner" else "") }
+    var loginId by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
+    var isBusy by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -89,94 +98,53 @@ fun LoginScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(20.dp),
+                .padding(18.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 460.dp),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                shadowElevation = 2.dp
+                shadowElevation = 3.dp
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(24.dp),
+                        .padding(horizontal = 22.dp, vertical = 26.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     BlackwormLogoMark(
-                        maxWidth = 112.dp,
-                        maxHeight = 68.dp
+                        maxWidth = 118.dp,
+                        maxHeight = 70.dp
                     )
 
-                    Text(
+                    AutoFitSingleLineText(
                         text = stringResource(R.string.company_name_upper),
                         color = BrandCrimsonDark,
-                        fontSize = 18.sp,
+                        maxFontSize = 18.sp,
+                        minFontSize = 6.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
 
-                    Text(
-                        text = if (userProfile.hasOwnerCredentials) {
-                            stringResource(R.string.login_subtitle)
-                        } else {
-                            stringResource(R.string.login_owner_setup_desc)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    if (!userProfile.hasOwnerCredentials) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AdminPanelSettings,
-                                contentDescription = null,
-                                tint = BrandCrimson
-                            )
-                            Text(
-                                text = stringResource(R.string.login_owner_setup_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = ownerName,
-                            onValueChange = { ownerName = it },
-                            label = { Text("Owner Full Name") },
-                            leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(2.dp))
 
                     OutlinedTextField(
                         value = loginId,
                         onValueChange = { loginId = it },
-                        label = {
-                            Text(
-                                if (userProfile.hasOwnerCredentials) {
-                                    "Login ID / Employee Code"
-                                } else {
-                                    "Owner Admin Login ID"
-                                }
+                        label = { Text(stringResource(R.string.login_id_label)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Person,
+                                contentDescription = null
                             )
                         },
-                        leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -187,22 +155,34 @@ fun LoginScreen(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = {
-                            Text(
-                                if (userProfile.hasOwnerCredentials) "Password"
-                                else "Create Owner Password (min 4 chars)"
+                        label = { Text(stringResource(R.string.login_password_label)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null
                             )
                         },
-                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                         trailingIcon = {
                             IconButton(onClick = { showPassword = !showPassword }) {
                                 Icon(
-                                    imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = if (showPassword) "Hide password" else "Show password"
+                                    imageVector = if (showPassword) {
+                                        Icons.Outlined.VisibilityOff
+                                    } else {
+                                        Icons.Outlined.Visibility
+                                    },
+                                    contentDescription = if (showPassword) {
+                                        "Hide password"
+                                    } else {
+                                        "Show password"
+                                    }
                                 )
                             }
                         },
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -210,44 +190,104 @@ fun LoginScreen(
                             .testTag("login_password_input")
                     )
 
-                    Button(
-                        onClick = {
-                            if (!userProfile.hasOwnerCredentials) {
-                                onSetupOwner(ownerName, loginId, password) { res ->
-                                    res.onFailure { err ->
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Setup failed")
-                                        }
-                                    }
-                                }
-                            } else {
-                                onLoginWithCredentials(loginId, password) { res ->
-                                    res.onFailure { err ->
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Login failed")
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson),
-                        shape = RoundedCornerShape(12.dp),
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("login_submit_button")
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (userProfile.hasOwnerCredentials) {
-                                stringResource(R.string.action_login)
-                            } else {
-                                "Save Owner Admin & Sign In"
+                        OutlinedButton(
+                            onClick = {
+                                val act = context.findLoginActivity() ?: context
+                                isBusy = true
+                                onSignInWithPhoneEmail(act) { res ->
+                                    isBusy = false
+                                    res.onSuccess { outcome ->
+                                        if (outcome is GoogleSignInOutcome.LoggedIn) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(outcome.message)
+                                            }
+                                        }
+                                    }.onFailure { err ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                err.localizedMessage ?: "Sign In failed"
+                                            )
+                                        }
+                                    }
+                                }
                             },
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                            enabled = !isBusy,
+                            border = BorderStroke(1.2.dp, PriceListSky),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .height(50.dp)
+                                .testTag("login_google_signin_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AccountCircle,
+                                contentDescription = null,
+                                tint = PriceListSky,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Sign In",
+                                fontWeight = FontWeight.Bold,
+                                color = PriceListSky,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                val act = context.findLoginActivity() ?: context
+                                isBusy = true
+                                onLogin(act, loginId, password) { res ->
+                                    isBusy = false
+                                    res.onFailure { err ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                err.localizedMessage ?: "Login failed"
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .height(50.dp)
+                                .testTag("login_submit_button")
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = "Login",
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private tailrec fun Context.findLoginActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findLoginActivity()
+    else -> null
 }

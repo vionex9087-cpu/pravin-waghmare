@@ -27,18 +27,25 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -55,6 +62,7 @@ import com.example.data.DealerFormRecord
 import com.example.data.DesignationCatalog
 import com.example.data.EmployeeCodeGenerator
 import com.example.data.FormsRepository
+import com.example.data.OutstandingItemRecord
 import com.example.data.TargetSheet
 import com.example.data.TargetSheetRepository
 import com.example.data.TravelingSheetRecord
@@ -70,7 +78,10 @@ import com.example.ui.screens.DealerListScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.ModuleScreen
 import com.example.ui.screens.NotificationsScreen
+import com.example.ui.screens.OutstandingListScreen
+import com.example.ui.screens.PriceListScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SyncCenterScreen
 import com.example.ui.screens.TargetSheetFormScreen
 import com.example.ui.screens.TargetSheetListScreen
 import com.example.ui.screens.TravelingListScreen
@@ -81,6 +92,10 @@ import com.example.ui.theme.BlackwormAgritechTheme
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.viewmodel.AppUserViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.NetworkMonitor
+import com.example.util.configureAppCheck
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 
 object NavRoutes {
     const val DASHBOARD = "dashboard"
@@ -93,6 +108,9 @@ object NavRoutes {
     const val DEALER_FORM_SHEET = "dealer_form_sheet?dealerId={dealerId}"
     const val TRAVELING_LIST = "traveling_sheets"
     const val TRAVELING_FORM = "traveling_form?travelId={travelId}"
+    const val PRICE_LIST = "price_list"
+    const val OUTSTANDING = "outstanding"
+    const val SYNC_CENTER = "sync_center"
     const val NOTIFICATIONS = "notifications"
     const val MODULE = "module/{moduleId}"
 
@@ -122,15 +140,125 @@ object NavRoutes {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        runCatching { configureAppCheck(this, intent) }
+        runCatching { enableEdgeToEdge() }
         setContent {
-            AppRoot()
+            StartupRecoveryGate()
         }
     }
 }
 
 @Composable
+private fun StartupRecoveryGate() {
+    val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences(BlackwormApplication.PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    var needsRecovery by remember {
+        mutableStateOf(prefs.getInt(BlackwormApplication.KEY_STARTUP_CRASH_COUNT, 0) >= 2)
+    }
+    val lastCrashMsg = remember {
+        prefs.getString(BlackwormApplication.KEY_LAST_CRASH_MSG, "").orEmpty()
+    }
+
+    if (needsRecovery) {
+        BlackwormAgritechTheme(darkTheme = false) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 440.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Safe Recovery Mode",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "The app closed unexpectedly on the previous launch. Your saved data is safe.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        if (lastCrashMsg.isNotBlank()) {
+                            Text(
+                                text = lastCrashMsg,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    context.cacheDir?.deleteRecursively()
+                                    context.codeCacheDir?.deleteRecursively()
+                                }
+                                BlackwormApplication.markCleanBoot(context.applicationContext)
+                                needsRecovery = false
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("startup_recovery_continue_button")
+                        ) {
+                            Text("Clear Temp Cache & Open App", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.cacheDir?.deleteRecursively()
+                                    context.codeCacheDir?.deleteRecursively()
+                                    runBlocking {
+                                        UserProfileStore(context.applicationContext).logout()
+                                    }
+                                }
+                                BlackwormApplication.markCleanBoot(context.applicationContext)
+                                needsRecovery = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("startup_recovery_reset_session_button")
+                        ) {
+                            Text("Reset Login Session & Open App", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        AppRoot()
+    }
+}
+
+@Composable
 private fun AppRoot() {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        delay(6_000L)
+        BlackwormApplication.markCleanBoot(context.applicationContext)
+    }
+
     val viewModel: AppUserViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -148,12 +276,18 @@ private fun AppRoot() {
                     dealerFormDao = database.dealerFormDao(),
                     travelingSheetDao = database.travelingSheetDao(),
                     targetSheetDao = database.targetSheetDao(),
-                    appNotificationDao = database.appNotificationDao()
+                    appNotificationDao = database.appNotificationDao(),
+                    priceListDao = database.priceListDao(),
+                    outstandingDao = database.outstandingDao(),
+                    syncConflictDao = database.syncConflictDao()
                 )
                 AppUserViewModel(
                     appContext = app.applicationContext,
                     repository = repository,
-                    formsRepository = formsRepository
+                    formsRepository = formsRepository,
+                    database = database,
+                    profileStore = profileStore,
+                    networkMonitor = NetworkMonitor(app.applicationContext)
                 )
             }
         }
@@ -164,8 +298,30 @@ private fun AppRoot() {
     val userFormsState by viewModel.userFormsState.collectAsStateWithLifecycle()
     val dealerFormsState by viewModel.dealerFormsState.collectAsStateWithLifecycle()
     val travelingSheetsState by viewModel.travelingSheetsState.collectAsStateWithLifecycle()
+    val priceListState by viewModel.priceListState.collectAsStateWithLifecycle()
+    val outstandingItemsState by viewModel.outstandingItemsState.collectAsStateWithLifecycle()
+    val syncOverview by viewModel.syncOverviewState.collectAsStateWithLifecycle()
+    val syncItems by viewModel.syncItemsSummaryState.collectAsStateWithLifecycle()
+    val syncConflicts by viewModel.syncConflictsState.collectAsStateWithLifecycle()
+    val backupStats by viewModel.backupStatsState.collectAsStateWithLifecycle()
+    val cloudSnapshots by viewModel.cloudSnapshotsState.collectAsStateWithLifecycle()
+    val restoreTestReport by viewModel.restoreTestReportState.collectAsStateWithLifecycle()
     val visibleNotifications by viewModel.visibleNotificationsState.collectAsStateWithLifecycle()
     val unreadNotificationCount = visibleNotifications.count { !it.isRead }
+
+    val scopedOutstandingState: UiState<List<OutstandingItemRecord>> = if (userProfile.isAdmin) {
+        outstandingItemsState
+    } else {
+        when (val s = outstandingItemsState) {
+            is UiState.Success -> UiState.Success(
+                s.data.filter { item ->
+                    (userProfile.loggedInUserId.isNotBlank() && item.userId == userProfile.loggedInUserId) ||
+                        (userProfile.fullName.isNotBlank() && item.updatedByName.equals(userProfile.fullName, ignoreCase = true))
+                }
+            )
+            else -> s
+        }
+    }
 
     val scopedTargetSheetsState: UiState<List<TargetSheet>> = if (userProfile.isAdmin) {
         sheetsState
@@ -202,8 +358,11 @@ private fun AppRoot() {
             is UiState.Success -> UiState.Success(
                 s.data.filter { user ->
                     val isAdminRecord = user.isOwnerAdmin || DesignationCatalog.isOwnerDesignation(user.designation)
-                    val matchesSelf = (userProfile.loggedInUserId.isNotBlank() && user.id == userProfile.loggedInUserId) ||
-                        (userProfile.fullName.isNotBlank() && user.fullName.equals(userProfile.fullName, ignoreCase = true))
+                    val matchesSelf = if (userProfile.loggedInUserId.isNotBlank()) {
+                        user.id == userProfile.loggedInUserId
+                    } else {
+                        userProfile.fullName.isNotBlank() && user.fullName.equals(userProfile.fullName, ignoreCase = true)
+                    }
                     !isAdminRecord && matchesSelf
                 }
             )
@@ -231,12 +390,11 @@ private fun AppRoot() {
 
             if (!userProfile.isAuthenticated) {
                 LoginScreen(
-                    userProfile = userProfile,
-                    onSetupOwner = { name, id, pass, onResult ->
-                        viewModel.setupOwnerCredentials(name, id, pass, onResult)
+                    onLogin = { ctx, id, pass, onResult ->
+                        viewModel.loginWithCredentialsUnified(ctx, id, pass, onResult)
                     },
-                    onLoginWithCredentials = { id, pass, onResult ->
-                        viewModel.loginWithCredentials(id, pass, allUsers, onResult)
+                    onSignInWithPhoneEmail = { ctx, onResult ->
+                        viewModel.signInWithPhoneEmail(ctx, onResult)
                     }
                 )
                 return@BlackwormAgritechTheme
@@ -273,7 +431,7 @@ private fun AppRoot() {
                             }
                         }
                         BottomNavTab.TRAVELING -> {
-                            navController.navigate(NavRoutes.TRAVELING_LIST) {
+                            navController.navigate(NavRoutes.travelingFormRoute()) {
                                 popUpTo(NavRoutes.DASHBOARD) { inclusive = false }
                                 launchSingleTop = true
                             }
@@ -301,6 +459,7 @@ private fun AppRoot() {
                     DashboardScreen(
                         userProfile = userProfile,
                         unreadNotificationCount = unreadNotificationCount,
+                        syncOverview = syncOverview,
                         onModuleClick = { module ->
                             if (!userProfile.canAccessModule(module)) {
                                 navController.navigate(NavRoutes.moduleRoute(module))
@@ -309,15 +468,18 @@ private fun AppRoot() {
                                     DashboardModule.SETTINGS -> navController.navigate(NavRoutes.SETTINGS)
                                     DashboardModule.USER_FORM -> navController.navigate(NavRoutes.USER_FORM_LIST)
                                     DashboardModule.DEALER_MANAGEMENT -> navController.navigate(NavRoutes.DEALER_LIST)
-                                    DashboardModule.TRAVELING -> navController.navigate(NavRoutes.TRAVELING_LIST)
+                                    DashboardModule.TRAVELING -> navController.navigate(NavRoutes.travelingFormRoute())
                                     DashboardModule.TARGET_SHEET -> navController.navigate(NavRoutes.targetSheetFormRoute())
+                                    DashboardModule.PRICE_LIST -> navController.navigate(NavRoutes.PRICE_LIST)
+                                    DashboardModule.OUTSTANDING -> navController.navigate(NavRoutes.OUTSTANDING)
                                     else -> navController.navigate(NavRoutes.moduleRoute(module))
                                 }
                             }
                         },
                         onSelectBottomTab = handleBottomTab,
                         onUserBannerClick = { navController.navigate(NavRoutes.SETTINGS) },
-                        onNotificationsClick = { navController.navigate(NavRoutes.NOTIFICATIONS) }
+                        onNotificationsClick = { navController.navigate(NavRoutes.NOTIFICATIONS) },
+                        onOpenSyncCenter = { navController.navigate(NavRoutes.SYNC_CENTER) }
                     )
                 }
 
@@ -398,6 +560,8 @@ private fun AppRoot() {
                             isAdmin = userProfile.isAdmin,
                             allowedModuleIds = userProfile.allowedModuleIds,
                             formsState = scopedUserFormsState,
+                            syncOverview = syncOverview,
+                            onOpenSyncCenter = { navController.navigate(NavRoutes.SYNC_CENTER) },
                             onBack = { navController.popBackStack() },
                             onOpenFullProfileForm = { existing ->
                                 if (userProfile.isAdmin || existing != null) {
@@ -501,9 +665,17 @@ private fun AppRoot() {
                                 officerName = userProfile.fullName
                             )
 
+                        val allUsersList = (userFormsState as? UiState.Success)?.data.orEmpty()
+                        val savedDistricts = allDealersList.map { it.district } + allUsersList.map { it.district }
+                        val savedTalukas = allDealersList.map { it.taluka } + allUsersList.map { it.talukaTehsil }
+                        val savedVillages = allDealersList.map { it.village.ifBlank { it.place } } + allUsersList.map { it.villageCity }
+
                         DealerFormSheetScreen(
                             initialRecord = initialRecord,
                             defaultOfficerName = userProfile.fullName,
+                            savedDistricts = savedDistricts,
+                            savedTalukas = savedTalukas,
+                            savedVillages = savedVillages,
                             onBack = { navController.popBackStack() },
                             onDelete = if (initialRecord.id.isNotBlank()) {
                                 {
@@ -553,18 +725,39 @@ private fun AppRoot() {
                 ) { backStackEntry ->
                     RequireModuleAccess(userProfile, DashboardModule.TRAVELING, goToDashboard) {
                         val travelId = backStackEntry.arguments?.getString("travelId")
-                        val sheets = (scopedTravelingSheetsState as? UiState.Success)?.data.orEmpty()
-                        val initialRecord = sheets.firstOrNull { it.id == travelId }
-                            ?: TravelingSheetRecord(
-                                userId = userProfile.loggedInUserId,
-                                officerName = userProfile.fullName,
-                                designation = userProfile.role.uppercase()
-                            )
+                        val allSheetsList = (travelingSheetsState as? UiState.Success)?.data.orEmpty()
+                        val scopedSheets = (scopedTravelingSheetsState as? UiState.Success)?.data.orEmpty()
+                        val initialRecord = if (!travelId.isNullOrBlank()) {
+                            val pool = if (userProfile.isAdmin) allSheetsList else scopedSheets
+                            pool.firstOrNull { it.id == travelId }
+                        } else {
+                            allSheetsList.firstOrNull { sheet ->
+                                if (userProfile.loggedInUserId.isNotBlank()) {
+                                    sheet.userId == userProfile.loggedInUserId ||
+                                        sheet.officerName.equals(userProfile.fullName, ignoreCase = true)
+                                } else {
+                                    sheet.userId.isBlank() && (
+                                        sheet.officerName.equals(userProfile.fullName, ignoreCase = true) ||
+                                            userProfile.fullName.isBlank()
+                                        )
+                                }
+                            } ?: if (!userProfile.isAdmin) scopedSheets.firstOrNull() else null
+                        } ?: TravelingSheetRecord(
+                            userId = userProfile.loggedInUserId,
+                            officerName = userProfile.fullName,
+                            designation = userProfile.role.uppercase()
+                        )
 
                         TravelingSheetFormScreen(
                             initialRecord = initialRecord,
                             defaultOfficerName = userProfile.fullName,
                             defaultDesignation = userProfile.role,
+                            isAdmin = userProfile.isAdmin,
+                            users = if (userProfile.isAdmin) allUsers else emptyList(),
+                            allSheets = if (userProfile.isAdmin) allSheetsList else scopedSheets,
+                            onOpenAllSheets = if (userProfile.isAdmin) {
+                                { navController.navigate(NavRoutes.TRAVELING_LIST) }
+                            } else null,
                             onBack = { navController.popBackStack() },
                             onSave = { record, onResult ->
                                 viewModel.saveTravelingSheet(record, onResult)
@@ -573,9 +766,77 @@ private fun AppRoot() {
                     }
                 }
 
+                composable(NavRoutes.PRICE_LIST) {
+                    RequireModuleAccess(userProfile, DashboardModule.PRICE_LIST, goToDashboard) {
+                        PriceListScreen(
+                            priceListState = priceListState,
+                            syncOverview = syncOverview,
+                            onBack = { navController.popBackStack() },
+                            onOpenSyncCenter = { navController.navigate(NavRoutes.SYNC_CENTER) },
+                            onSaveItem = { item, onResult -> viewModel.savePriceListItem(item, onResult) },
+                            onSaveImportedBatch = { rows, onResult -> viewModel.saveImportedPriceList(rows, onResult) },
+                            onDeleteItem = { id, onResult -> viewModel.deletePriceListItem(id, onResult) }
+                        )
+                    }
+                }
+
+                composable(NavRoutes.OUTSTANDING) {
+                    RequireModuleAccess(userProfile, DashboardModule.OUTSTANDING, goToDashboard) {
+                        OutstandingListScreen(
+                            outstandingState = scopedOutstandingState,
+                            syncOverview = syncOverview,
+                            onBack = { navController.popBackStack() },
+                            onOpenSyncCenter = { navController.navigate(NavRoutes.SYNC_CENTER) },
+                            onSaveItem = { item, onResult -> viewModel.saveOutstandingItem(item, onResult) },
+                            onSaveImportedBatch = { rows, onResult -> viewModel.saveImportedOutstandingList(rows, onResult) },
+                            onDeleteItem = { id, onResult -> viewModel.deleteOutstandingItem(id, onResult) }
+                        )
+                    }
+                }
+
+                composable(NavRoutes.SYNC_CENTER) {
+                    LaunchedEffect(userProfile.isAdmin, syncOverview.isCloudLinked) {
+                        viewModel.refreshBackupStats()
+                        if (userProfile.isAdmin && syncOverview.isCloudLinked) {
+                            viewModel.refreshCloudSnapshots()
+                        }
+                    }
+                    SyncCenterScreen(
+                        userProfile = userProfile,
+                        syncOverview = syncOverview,
+                        syncItems = syncItems,
+                        conflicts = syncConflicts,
+                        backupStats = backupStats,
+                        cloudSnapshots = cloudSnapshots,
+                        restoreTestReport = restoreTestReport,
+                        onBack = { navController.popBackStack() },
+                        onSignInGoogle = { ctx, onResult -> viewModel.signInGoogleForSync(ctx, onResult) },
+                        onUnlinkGoogle = { viewModel.unlinkGoogleSync() },
+                        onSyncNow = { onResult -> viewModel.syncNow(onResult) },
+                        onResolveConflict = { id, keepLocal, onResult ->
+                            viewModel.resolveConflict(id, keepLocal, onResult)
+                        },
+                        onCreateCloudSnapshot = { onResult -> viewModel.createCloudSnapshotNow(onResult) },
+                        onRestoreCloudSnapshot = { snapId, onResult ->
+                            viewModel.restoreCloudSnapshot(snapId, onResult)
+                        },
+                        onExportEncryptedBackup = { uri, pass, onResult ->
+                            viewModel.exportEncryptedBackup(uri, pass, onResult)
+                        },
+                        onImportEncryptedBackup = { uri, pass, onResult ->
+                            viewModel.importEncryptedBackup(uri, pass, onResult)
+                        },
+                        onRunRestoreTest = { onResult ->
+                            viewModel.runRestoreIntegrityTest(onResult)
+                        }
+                    )
+                }
+
                 composable(NavRoutes.SETTINGS) {
                     SettingsScreen(
                         userProfile = userProfile,
+                        syncOverview = syncOverview,
+                        onOpenSyncCenter = { navController.navigate(NavRoutes.SYNC_CENTER) },
                         onBack = { navController.popBackStack() },
                         onUpdateCompanyLogo = { path -> viewModel.updateCompanyLogoPath(path) },
                         onLogout = { viewModel.logout() }
@@ -585,6 +846,11 @@ private fun AppRoot() {
                 composable(NavRoutes.NOTIFICATIONS) {
                     NotificationsScreen(
                         notifications = visibleNotifications,
+                        isAdmin = userProfile.isAdmin,
+                        teamUsers = allUsers,
+                        onSendNotice = { title, msg, target, onResult ->
+                            viewModel.sendTeamNotice(title, msg, target, onResult)
+                        },
                         onBack = { navController.popBackStack() },
                         onMarkRead = { notificationId -> viewModel.markNotificationRead(notificationId) },
                         onMarkAllRead = { viewModel.markAllNotificationsRead() },

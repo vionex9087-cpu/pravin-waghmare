@@ -21,14 +21,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Badge
-import androidx.compose.material.icons.outlined.Casino
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.LockReset
+import com.example.ui.icons.Badge
+import com.example.ui.icons.Casino
+import com.example.ui.icons.Description
+import com.example.ui.icons.LockReset
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import com.example.ui.icons.PictureAsPdf
+import com.example.ui.icons.Visibility
+import com.example.ui.icons.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -110,6 +110,7 @@ fun AddEditUserQuickDialog(
     }
     var centerHq by remember { mutableStateOf(existingRecord?.centerHq.orEmpty()) }
     var mobileNo by remember { mutableStateOf(existingRecord?.mobileNo.orEmpty()) }
+    var emailId by remember { mutableStateOf(existingRecord?.emailId.orEmpty()) }
     var accountStatus by remember { mutableStateOf(existingRecord?.accountStatus?.ifBlank { "ACTIVE" } ?: "ACTIVE") }
     var statusDropdownExpanded by remember { mutableStateOf(false) }
 
@@ -283,6 +284,17 @@ fun AddEditUserQuickDialog(
                 }
 
                 OutlinedTextField(
+                    value = emailId,
+                    onValueChange = { emailId = it },
+                    label = { Text("Employee Gmail ID (for Cloud Sync)") },
+                    placeholder = { Text("user@gmail.com") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
                     value = loginId,
                     onValueChange = {
                         loginId = it
@@ -383,6 +395,7 @@ fun AddEditUserQuickDialog(
                         systemRole = DesignationCatalog.defaultSystemRoleFor(designation),
                         centerHq = centerHq.trim(),
                         mobileNo = mobileNo.trim(),
+                        emailId = emailId.trim().lowercase(java.util.Locale.US),
                         loginId = loginId.trim().ifEmpty {
                             EmployeeCodeGenerator.generateSimpleLoginId(cleanName, empCode, otherUsers)
                         },
@@ -613,6 +626,7 @@ fun ChangePermissionsDialog(
 @Composable
 fun ViewEmployeeDetailsDialog(
     user: UserFormRecord,
+    isAdmin: Boolean = false,
     onDismiss: () -> Unit,
     onEditFullForm: () -> Unit,
     onSharePdf: () -> Unit
@@ -628,6 +642,7 @@ fun ViewEmployeeDetailsDialog(
         text = {
             EmployeeDetailContent(
                 user = user,
+                isAdmin = isAdmin,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 480.dp)
@@ -654,6 +669,7 @@ fun ViewEmployeeDetailsDialog(
 @Composable
 fun EmployeeDetailContent(
     user: UserFormRecord,
+    isAdmin: Boolean = false,
     onEditFullForm: () -> Unit,
     onSharePdf: () -> Unit,
     modifier: Modifier = Modifier
@@ -731,42 +747,90 @@ fun EmployeeDetailContent(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         DetailPairRow("Auto Code", user.autoCodeLabel)
-        DetailPairRow("Login ID", user.loginId.ifBlank { "—" })
+        if (isAdmin) {
+            DetailPairRow("Login ID", user.loginId.ifBlank { "—" })
+            val unsealedPw = remember(user.password) {
+                PasswordSecurity.unsealAdminViewPassword(user.password)
+            }
+            var showDialogPassword by remember(user.id) { mutableStateOf(false) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Password:",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(98.dp)
+                )
+                Text(
+                    text = when {
+                        unsealedPw.isNotBlank() && showDialogPassword -> unsealedPw
+                        unsealedPw.isNotBlank() -> "••••••••"
+                        else -> "Tap Profile Form to set"
+                    },
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (unsealedPw.isNotBlank()) UserFormGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (unsealedPw.isNotBlank()) {
+                    TextButton(onClick = { showDialogPassword = !showDialogPassword }) {
+                        Text(
+                            text = if (showDialogPassword) "Hide" else "Show",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
         DetailPairRow("Joining Date", user.joiningDate.ifBlank { "—" })
         DetailPairRow("Center / HQ", user.centerHq.ifBlank { user.villageCity.ifBlank { "—" } })
         DetailPairRow("Mobile / Alt", listOf(user.mobileNo, user.altWhatsapp).filter { it.isNotBlank() }.joinToString(" / ").ifBlank { "—" })
         DetailPairRow("Email", user.emailId.ifBlank { "—" })
-        DetailPairRow("Address", listOf(user.fullAddress, user.villageCity, user.talukaTehsil, user.district, user.state, user.pinCode).filter { it.isNotBlank() }.joinToString(", ").ifBlank { "—" })
+        DetailPairRow("State", user.state.ifBlank { "—" })
+        DetailPairRow("District", user.district.ifBlank { "—" })
+        DetailPairRow("Tehsil", user.talukaTehsil.ifBlank { "—" })
+        DetailPairRow("Village", user.villageCity.ifBlank { "—" })
+        DetailPairRow("Pin Code", user.pinCode.ifBlank { "—" })
+        if (user.fullAddress.isNotBlank()) {
+            DetailPairRow("Full Address", user.fullAddress)
+        }
         DetailPairRow("Aadhaar / PAN", "${user.aadhaarNo.ifBlank { "—" }} • ${user.panCardNo.ifBlank { "—" }}")
         DetailPairRow("Bank / IFSC", "${user.bankName.ifBlank { "—" }} (${user.ifscCode.ifBlank { "—" }})")
         DetailPairRow("Account No", user.accountNo.ifBlank { "—" })
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (isAdmin) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        Text(
-            text = "Enabled Modules (${allowedModules.size}/${DashboardModule.entries.size})",
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+            Text(
+                text = "Enabled Modules (${allowedModules.size}/${DashboardModule.entries.size})",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            allowedModules.forEach { mod ->
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = mod.badgeBgColor.copy(alpha = 0.7f),
-                    border = BorderStroke(0.8.dp, mod.iconColor.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = stringResource(mod.titleRes),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                allowedModules.forEach { mod ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = mod.badgeBgColor.copy(alpha = 0.7f),
+                        border = BorderStroke(0.8.dp, mod.iconColor.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = stringResource(mod.titleRes),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }

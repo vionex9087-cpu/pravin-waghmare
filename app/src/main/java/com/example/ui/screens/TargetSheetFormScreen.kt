@@ -38,10 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PictureAsPdf
+import com.example.ui.icons.PictureAsPdf
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Save
+import com.example.ui.icons.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -99,6 +99,7 @@ import com.example.data.TargetSheet
 import com.example.data.UserFormRecord
 import com.example.ui.components.BlackwormLogoMark
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.PdfActionChooserDialog
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.BrandCrimsonDark
 import com.example.ui.theme.TargetBlue
@@ -106,12 +107,12 @@ import com.example.util.TargetSheetPdfGenerator
 import kotlinx.coroutines.launch
 
 private val SheetHeaderDark = Color(0xFF0F172A)
-private val SheetQuarterBg = Color(0xFFE0EEFF)
-private val SheetBorder = Color(0xFF94A3B8)
+private val SheetQuarterBg = Color(0xFFDCEBFF)
+private val SheetBorder = Color(0xFF475569)
 private val SheetEditableBg = Color(0xFFFAFCFF)
 private val SheetActiveBg = Color(0xFFFFF5F5)
 private val SheetBlueValue = Color(0xFF1D4ED8)
-private val SheetDarkText = Color(0xFF0B0F17)
+private val SheetDarkText = Color(0xFF090D16)
 private val SheetDeskBg = Color(0xFFE2E8F0)
 
 private const val BASE_A4_WIDTH_DP = 595f
@@ -120,8 +121,6 @@ private const val MIN_ZOOM = 0.75f
 private const val MAX_ZOOM = 2.60f
 
 private sealed interface ActiveSheetCell {
-    data object DocRef : ActiveSheetCell
-    data object YearTop : ActiveSheetCell
     data object Officer : ActiveSheetCell
     data object LySale : ActiveSheetCell
     data object LyColl : ActiveSheetCell
@@ -136,8 +135,6 @@ private sealed interface ActiveSheetCell {
     data class MonthActualColl(val index: Int) : ActiveSheetCell
 
     fun nextCell(): ActiveSheetCell? = when (this) {
-        DocRef -> YearTop
-        YearTop -> Officer
         Officer -> CenterHq
         CenterHq -> LySale
         LySale -> LyColl
@@ -271,6 +268,7 @@ fun TargetSheetFormScreen(
 
     var autoCalcCollection by rememberSaveable { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
+    var showPdfOptions by remember { mutableStateOf(false) }
     var activeSheetId by rememberSaveable(selectionVersion, initialSheet.id) {
         mutableStateOf(currentSheet.id)
     }
@@ -314,6 +312,28 @@ fun TargetSheetFormScreen(
         }
     }
 
+    LaunchedEffect(allSheets, currentSheet.id) {
+        val id = currentSheet.id
+        if (id.isNotBlank() && !isSaving && activeCell == null) {
+            val remote = allSheets.firstOrNull { it.id == id }
+            if (remote != null && remote.updatedAtMillis > currentSheet.updatedAtMillis) {
+                currentSheet = remote
+                docRef = remote.docRef
+                officerName = remote.officerName.ifBlank { defaultOfficerName }
+                centerHq = remote.centerHq
+                yearLabel = remote.yearLabel
+                lySaleText = if (remote.lySaleLakh == 0.0) "" else TargetSheetPdfGenerator.formatDec(remote.lySaleLakh)
+                lyOutstdText = if (remote.lyOutstdLakh == 0.0) "" else TargetSheetPdfGenerator.formatDec(remote.lyOutstdLakh)
+                lyCollText = if (remote.lyCollLakh == 0.0) "" else TargetSheetPdfGenerator.formatDec(remote.lyCollLakh)
+                currOutstdText = if (remote.currOutstdLakh == 0.0) "" else TargetSheetPdfGenerator.formatDec(remote.currOutstdLakh)
+                collTargetPctText = TargetSheetPdfGenerator.formatPctNumber(remote.collTargetPercent)
+                val base = if (remote.months.size == 12) remote.months else TargetSheet.defaultFiscalMonths()
+                monthRows.clear()
+                monthRows.addAll(base.map { MonthSheetRowState.fromEntry(it) })
+            }
+        }
+    }
+
     fun buildCurrentSheet(): TargetSheet {
         val pct = collTargetPctText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 50.0
         val entries = monthRows.map { it.toEntry() }
@@ -340,10 +360,10 @@ fun TargetSheetFormScreen(
     fun recalcAllCollections(pct: Double) {
         for (i in 0 until monthRows.size) {
             val row = monthRows[i]
-            val target = row.targetText.toDoubleOrNull() ?: 0.0
-            val coll = target * (pct / 100.0)
+            val achieve = row.achieveText.toDoubleOrNull()
+            val coll = TargetSheet.computeCollectionTarget(achieve, pct)
             monthRows[i] = row.copy(
-                collectionText = if (target == 0.0) "" else TargetSheetPdfGenerator.formatDec(coll)
+                collectionText = if (coll == null) "" else TargetSheetPdfGenerator.formatDec(coll)
             )
         }
     }
@@ -359,6 +379,22 @@ fun TargetSheetFormScreen(
                 )
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF export failed")
+            }
+        }
+    }
+
+    fun downloadPdf() {
+        activeCell = null
+        scope.launch {
+            try {
+                val (_, location) = TargetSheetPdfGenerator.downloadPdf(
+                    context = context,
+                    sheet = buildCurrentSheet(),
+                    logoPath = companyLogoPath
+                )
+                snackbarHostState.showSnackbar("PDF saved to $location")
+            } catch (e: Exception) {
+                snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF download failed")
             }
         }
     }
@@ -402,7 +438,10 @@ fun TargetSheetFormScreen(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
-                            onClick = { sharePdf() },
+                            onClick = {
+                                activeCell = null
+                                showPdfOptions = true
+                            },
                             modifier = Modifier.testTag("ts_form_share_pdf_button")
                         ) {
                             Icon(
@@ -471,7 +510,8 @@ fun TargetSheetFormScreen(
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
                                         Icon(
@@ -527,11 +567,14 @@ fun TargetSheetFormScreen(
                                                         (option.fullName.isNotBlank() &&
                                                             s.officerName.equals(option.fullName, ignoreCase = true))
                                                 }
-                                                val nextSheet = matched ?: TargetSheet(
+                                                val baseSheet = matched ?: TargetSheet(
                                                     userId = option.userId,
                                                     officerName = option.fullName,
                                                     centerHq = option.centerHq
                                                 )
+                                                val nextSheet = if (baseSheet.userId.isBlank() && option.userId.isNotBlank()) {
+                                                    baseSheet.copy(userId = option.userId)
+                                                } else baseSheet
                                                 activeCell = null
                                                 currentSheet = nextSheet
                                                 selectionVersion++
@@ -558,7 +601,10 @@ fun TargetSheetFormScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
-                            onClick = { sharePdf() },
+                            onClick = {
+                                activeCell = null
+                                showPdfOptions = true
+                            },
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.2.dp, TargetBlue),
                             modifier = Modifier.height(48.dp)
@@ -571,7 +617,7 @@ fun TargetSheetFormScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(R.string.ts_share_pdf),
+                                text = "PDF",
                                 color = TargetBlue,
                                 fontWeight = FontWeight.Bold
                             )
@@ -664,9 +710,9 @@ fun TargetSheetFormScreen(
 
             val paperWidth = sdp(BASE_A4_WIDTH_DP)
             val paperMinHeight = sdp(BASE_A4_HEIGHT_DP)
-            val tableRowHeight = sdp(38f)
-            val headerRowHeight = sdp(40f)
-            val infoRowHeight = sdp(40f)
+            val tableRowHeight = sdp(39f)
+            val headerRowHeight = sdp(43f)
+            val infoRowHeight = sdp(43f)
 
             Box(
                 modifier = Modifier
@@ -702,8 +748,8 @@ fun TargetSheetFormScreen(
                             ) {
                                 BlackwormLogoMark(
                                     scale = s * 1.02f,
-                                    maxWidth = 76.dp,
-                                    maxHeight = 56.dp
+                                    maxWidth = 110.dp,
+                                    maxHeight = 64.dp
                                 )
                                 Spacer(modifier = Modifier.width(sdp(14f)))
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -749,83 +795,25 @@ fun TargetSheetFormScreen(
                             )
                             Spacer(modifier = Modifier.height(sdp(6f)))
 
-                            // 2. Document Title Banner
-                            Row(
+                            // 2. Clean Document Title Banner (no extra DOC REF or FY boxes)
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(Color(0xFFF1F5F9))
-                                    .border((0.9f * s).dp.coerceAtLeast(0.6.dp), SheetBorder)
-                                    .padding(horizontal = sdp(8f), vertical = sdp(5f)),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .border((0.9f * s).dp.coerceAtLeast(0.7.dp), SheetBorder)
+                                    .padding(horizontal = sdp(10f), vertical = sdp(8f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "DOC REF: ",
-                                        fontSize = ssp(10f),
-                                        fontWeight = FontWeight.Bold,
-                                        color = SheetDarkText
-                                    )
-                                    TapToEditInlineBox(
-                                        isActive = activeCell == ActiveSheetCell.DocRef,
-                                        value = docRef,
-                                        placeholder = "BW/TS/2026-27",
-                                        width = sdp(106f),
-                                        scale = s,
-                                        textAlign = TextAlign.Start,
-                                        onActivate = { activeCell = ActiveSheetCell.DocRef },
-                                        onValueChange = { docRef = it },
-                                        onNext = { activeCell = ActiveSheetCell.DocRef.nextCell() }
-                                    )
-                                }
-
                                 Text(
                                     text = "TARGET & COLLECTION SHEET ${liveSheet.yearLabel}",
-                                    fontSize = ssp(12f),
-                                    lineHeight = ssp(14.5f),
+                                    fontSize = ssp(13f),
+                                    lineHeight = ssp(15.5f),
                                     fontWeight = FontWeight.ExtraBold,
                                     color = SheetHeaderDark,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = sdp(6f))
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .background(Color.White, RoundedCornerShape(sdp(4f)))
-                                        .border(
-                                            (0.8f * s).dp.coerceAtLeast(0.6.dp),
-                                            SheetBorder,
-                                            RoundedCornerShape(sdp(4f))
-                                        )
-                                        .padding(horizontal = sdp(6f), vertical = sdp(3f))
-                                ) {
-                                    Text(
-                                        text = "FY ",
-                                        fontSize = ssp(10f),
-                                        fontWeight = FontWeight.Bold,
-                                        color = SheetHeaderDark
-                                    )
-                                    TapToEditInlineBox(
-                                        isActive = activeCell == ActiveSheetCell.YearTop,
-                                        value = yearLabel,
-                                        placeholder = "2026-27",
-                                        width = sdp(54f),
-                                        scale = s,
-                                        textAlign = TextAlign.Center,
-                                        onActivate = { activeCell = ActiveSheetCell.YearTop },
-                                        onValueChange = {
-                                            yearLabel = it
-                                            if (docRef.startsWith("BW/TS/")) {
-                                                docRef = "BW/TS/${it.trim()}"
-                                            }
-                                        },
-                                        onNext = { activeCell = ActiveSheetCell.YearTop.nextCell() }
-                                    )
-                                }
                             }
 
                             Spacer(modifier = Modifier.height(sdp(6f)))
@@ -1011,7 +999,7 @@ fun TargetSheetFormScreen(
                                 "TARGET\n(LAKH)",
                                 "ACHIEVE\n(LAKH)",
                                 "% ACH.",
-                                "COLLECTION\n(LAKH)",
+                                "COLL. TARGET\n(LAKH)",
                                 "ACTUAL\nCOLL.",
                                 "% COLL."
                             )
@@ -1028,7 +1016,7 @@ fun TargetSheetFormScreen(
                                         scale = s,
                                         textColor = Color.White,
                                         fontWeight = FontWeight.ExtraBold,
-                                        baseFontSize = 10.2f,
+                                        baseFontSize = 9.8f,
                                         showBorder = false
                                     )
                                 }
@@ -1045,7 +1033,7 @@ fun TargetSheetFormScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(Color.White)
+                                            .background(if (offset % 2 == 1) Color(0xFFF8FAFC) else Color.White)
                                     ) {
                                         StaticTableCell(
                                             text = rowState.sr.toString(),
@@ -1053,7 +1041,7 @@ fun TargetSheetFormScreen(
                                             rowHeight = tableRowHeight,
                                             scale = s,
                                             fontWeight = FontWeight.Bold,
-                                            baseFontSize = 12f
+                                            baseFontSize = 11.5f
                                         )
                                         StaticTableCell(
                                             text = rowState.monthName,
@@ -1061,7 +1049,7 @@ fun TargetSheetFormScreen(
                                             rowHeight = tableRowHeight,
                                             scale = s,
                                             fontWeight = FontWeight.Bold,
-                                            baseFontSize = 12f
+                                            baseFontSize = 11.2f
                                         )
                                         TapToEditNumericCell(
                                             isActive = activeCell == ActiveSheetCell.MonthTarget(monthIdx),
@@ -1072,15 +1060,7 @@ fun TargetSheetFormScreen(
                                             textColor = SheetDarkText,
                                             onActivate = { activeCell = ActiveSheetCell.MonthTarget(monthIdx) },
                                             onValueChange = { text ->
-                                                val pct = collTargetPctText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 50.0
-                                                val updatedColl = if (autoCalcCollection) {
-                                                    val t = text.toDoubleOrNull()
-                                                    if (t == null) "" else TargetSheetPdfGenerator.formatDec(t * pct / 100.0)
-                                                } else rowState.collectionText
-                                                monthRows[monthIdx] = rowState.copy(
-                                                    targetText = text,
-                                                    collectionText = updatedColl
-                                                )
+                                                monthRows[monthIdx] = rowState.copy(targetText = text)
                                             },
                                             onNext = { activeCell = ActiveSheetCell.MonthTarget(monthIdx).nextCell() }
                                         )
@@ -1093,7 +1073,17 @@ fun TargetSheetFormScreen(
                                             textColor = SheetBlueValue,
                                             onActivate = { activeCell = ActiveSheetCell.MonthAchieve(monthIdx) },
                                             onValueChange = { text ->
-                                                monthRows[monthIdx] = rowState.copy(achieveText = text)
+                                                val pct = collTargetPctText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 50.0
+                                                val updatedColl = if (autoCalcCollection) {
+                                                    val coll = TargetSheet.computeCollectionTarget(text.toDoubleOrNull(), pct)
+                                                    if (coll == null) "" else TargetSheetPdfGenerator.formatDec(coll)
+                                                } else {
+                                                    rowState.collectionText
+                                                }
+                                                monthRows[monthIdx] = rowState.copy(
+                                                    achieveText = text,
+                                                    collectionText = updatedColl
+                                                )
                                             },
                                             onNext = { activeCell = ActiveSheetCell.MonthAchieve(monthIdx).nextCell() }
                                         )
@@ -1352,69 +1342,20 @@ fun TargetSheetFormScreen(
             }
         }
     }
+
+    if (showPdfOptions) {
+        PdfActionChooserDialog(
+            title = "Target Sheet PDF",
+            onDownloadPdf = { downloadPdf() },
+            onSharePdf = { sharePdf() },
+            onDismiss = { showPdfOptions = false }
+        )
+    }
 }
 
 private fun filterDecimal(raw: String): String {
     val filtered = raw.filter { it.isDigit() || it == '.' }
     return if (filtered.count { it == '.' } <= 1) filtered else filtered.dropLast(1)
-}
-
-@Composable
-private fun TapToEditInlineBox(
-    isActive: Boolean,
-    value: String,
-    placeholder: String,
-    width: Dp,
-    scale: Float,
-    textAlign: TextAlign,
-    onActivate: () -> Unit,
-    onValueChange: (String) -> Unit,
-    onNext: () -> Unit
-) {
-    val corner = (4f * scale).dp
-    val boxModifier = Modifier
-        .width(width)
-        .background(if (isActive) SheetActiveBg else SheetEditableBg, RoundedCornerShape(corner))
-        .border(
-            width = if (isActive) (1.4f * scale).dp.coerceAtLeast(1.dp) else (0.8f * scale).dp.coerceAtLeast(0.5.dp),
-            color = if (isActive) BrandCrimson else SheetBorder,
-            shape = RoundedCornerShape(corner)
-        )
-        .clickable(onClick = onActivate)
-        .padding(horizontal = (5f * scale).dp, vertical = (3f * scale).dp)
-
-    if (isActive) {
-        val focusRequester = remember { FocusRequester() }
-        LaunchedEffect(Unit) { focusRequester.requestFocus() }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            keyboardActions = KeyboardActions(onNext = { onNext() }),
-            textStyle = TextStyle(
-                color = SheetDarkText,
-                fontSize = (11f * scale).sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = textAlign
-            ),
-            cursorBrush = SolidColor(BrandCrimson),
-            modifier = boxModifier.focusRequester(focusRequester)
-        )
-    } else {
-        Box(modifier = boxModifier) {
-            Text(
-                text = value.ifEmpty { placeholder },
-                color = if (value.isEmpty()) Color(0xFF64748B) else SheetDarkText,
-                fontSize = (11f * scale).sp,
-                fontWeight = if (value.isEmpty()) FontWeight.SemiBold else FontWeight.Bold,
-                textAlign = textAlign,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
 }
 
 @Composable
@@ -1594,11 +1535,12 @@ private fun TapToEditNumericCell(
         } else {
             Text(
                 text = value.ifEmpty { "0.00" },
-                color = if (value.isEmpty()) Color(0xFF94A3B8) else textColor,
-                fontSize = if (value.isEmpty()) (11.5f * scale).sp else (12.5f * scale).sp,
+                color = if (value.isEmpty()) Color(0xFF64748B) else textColor,
+                fontSize = if (value.isEmpty()) (10.5f * scale).sp else (11.5f * scale).sp,
                 fontWeight = if (value.isEmpty()) FontWeight.SemiBold else FontWeight.ExtraBold,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1613,7 +1555,7 @@ private fun StaticTableCell(
     modifier: Modifier = Modifier,
     textColor: Color = SheetDarkText,
     fontWeight: FontWeight = FontWeight.Bold,
-    baseFontSize: Float = 12f,
+    baseFontSize: Float = 11.2f,
     showBorder: Boolean = true
 ) {
     Box(
@@ -1621,7 +1563,7 @@ private fun StaticTableCell(
             .height(rowHeight)
             .then(
                 if (showBorder) {
-                    Modifier.border((0.6f * scale).dp.coerceAtLeast(0.5.dp), SheetBorder)
+                    Modifier.border((0.75f * scale).dp.coerceAtLeast(0.6.dp), SheetBorder)
                 } else {
                     Modifier
                 }
@@ -1633,10 +1575,11 @@ private fun StaticTableCell(
             text = text,
             color = textColor,
             fontSize = (baseFontSize * scale).sp,
-            lineHeight = ((baseFontSize + 2.5f) * scale).sp,
+            lineHeight = ((baseFontSize + 2f) * scale).sp,
             fontWeight = fontWeight,
             textAlign = TextAlign.Center,
-            maxLines = 2
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

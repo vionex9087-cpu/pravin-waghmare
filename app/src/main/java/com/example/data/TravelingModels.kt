@@ -32,6 +32,12 @@ data class TravelingSheetRecord(
     val monthYearLabel: String = monthTitle(currentCalendarYear(), currentCalendarMonth()),
     val photoPath: String = "",
     val days: List<TravelingDayEntry> = generateDaysForMonth(currentCalendarYear(), currentCalendarMonth()),
+    val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
+    val syncError: String = "",
+    val ownerUid: String = "",
+    val updatedByName: String = "",
+    val isDeleted: Boolean = false,
+    val syncedAtMillis: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {

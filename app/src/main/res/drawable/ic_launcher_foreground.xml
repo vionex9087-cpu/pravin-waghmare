@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/blackworm_icon_fg_1796147363975"
+        android:drawable="@drawable/blackworm_launcher_fg"
         android:gravity="center" />
 </layer-list>

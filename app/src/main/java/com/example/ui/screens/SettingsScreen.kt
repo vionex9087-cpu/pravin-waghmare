@@ -24,9 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.UploadFile
+import com.example.ui.icons.CloudDone
+import com.example.ui.icons.CloudSync
+import com.example.ui.icons.Logout
+import com.example.ui.icons.Restore
+import com.example.ui.icons.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,10 +57,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.SyncOverviewState
 import com.example.data.UserProfile
 import com.example.ui.components.BlackwormLogoMark
 import com.example.ui.theme.BrandCrimson
+import com.example.ui.theme.BrandCrimsonDark
+import com.example.ui.theme.BrandLeafGreen
 import com.example.ui.theme.LogoutRed
 import com.example.util.PhotoStorageHelper
 import kotlinx.coroutines.launch
@@ -66,6 +72,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     userProfile: UserProfile,
+    syncOverview: SyncOverviewState = SyncOverviewState(),
+    onOpenSyncCenter: () -> Unit = {},
     onBack: () -> Unit,
     onUpdateCompanyLogo: (String) -> Unit,
     onLogout: () -> Unit
@@ -236,7 +244,78 @@ fun SettingsScreen(
                     }
                 }
 
-                // 2. Logout
+                // 2. Company Cloud Sync & Backup (moved from Dashboard)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_cloud_sync_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (syncOverview.isCloudLinked) Icons.Outlined.CloudDone else Icons.Outlined.CloudSync,
+                                contentDescription = null,
+                                tint = if (syncOverview.isCloudLinked) BrandLeafGreen else BrandCrimson,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (syncOverview.isCloudLinked) "Company Cloud Connected" else "Connect Company Cloud",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (syncOverview.isCloudLinked) BrandLeafGreen else BrandCrimsonDark
+                                )
+                                Text(
+                                    text = if (syncOverview.isCloudLinked) {
+                                        "${syncOverview.cloudEmail.ifBlank { "Google Account" }} • Synced: ${syncOverview.syncedCount}, Pending: ${syncOverview.pendingCount}"
+                                    } else if (userProfile.isAdmin) {
+                                        "Link Admin Gmail (vionex9087@gmail.com) so team logins, sheets and notices sync across devices."
+                                    } else {
+                                        "Connect your registered Gmail for cloud sync and backup."
+                                    },
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = onOpenSyncCenter,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (syncOverview.isCloudLinked) BrandLeafGreen else BrandCrimson
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_cloud_sync_button")
+                        ) {
+                            Icon(
+                                imageVector = if (syncOverview.isCloudLinked) Icons.Outlined.CloudDone else Icons.Outlined.CloudSync,
+                                contentDescription = null
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (syncOverview.isCloudLinked) "Cloud Sync & Backup" else "Connect Company Cloud",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // 3. Logout
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,

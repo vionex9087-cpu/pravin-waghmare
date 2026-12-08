@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,16 +29,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,10 +52,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -59,21 +68,37 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.AppNotificationRecord
+import com.example.data.UserFormRecord
+import com.example.ui.icons.DeleteSweep
+import com.example.ui.icons.DoneAll
+import com.example.ui.icons.NotificationsActive
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.BrandCrimsonDark
 import com.example.ui.theme.LogoutRed
 import com.example.ui.theme.TargetBlue
 import com.example.util.NotificationHelper
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NotificationsScreen(
     notifications: List<AppNotificationRecord>,
+    isAdmin: Boolean = false,
+    teamUsers: List<UserFormRecord> = emptyList(),
+    onSendNotice: ((title: String, message: String, targetUser: UserFormRecord?, onResult: (Result<Unit>) -> Unit) -> Unit)? = null,
     onBack: () -> Unit,
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit,
     onClearAll: () -> Unit
 ) {
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var showSendDialog by remember { mutableStateOf(false) }
+    var noticeTitle by remember { mutableStateOf("") }
+    var noticeMessage by remember { mutableStateOf("") }
+    var selectedTargetUserId by remember { mutableStateOf("") }
+    var isSendingNotice by remember { mutableStateOf(false) }
     var hasSystemPermission by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -96,6 +121,22 @@ fun NotificationsScreen(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            if (isAdmin && onSendNotice != null) {
+                FloatingActionButton(
+                    onClick = { showSendDialog = true },
+                    containerColor = BrandCrimson,
+                    contentColor = Color.White,
+                    modifier = Modifier.testTag("send_team_notice_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Send Team Notice"
+                    )
+                }
+            }
+        },
         topBar = {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(modifier = Modifier.statusBarsPadding()) {
@@ -260,7 +301,7 @@ fun NotificationsScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 84.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(items = notifications, key = { it.id }) { item ->
@@ -273,6 +314,110 @@ fun NotificationsScreen(
                 }
             }
         }
+    }
+
+    if (showSendDialog && onSendNotice != null) {
+        val staffOptions = remember(teamUsers) {
+            teamUsers.filter { !it.isOwnerAdmin && it.fullName.isNotBlank() }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!isSendingNotice) showSendDialog = false },
+            title = {
+                Text(
+                    text = "Send Notice to Team",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Send updates or instructions directly to all employees or a selected team member.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = noticeTitle,
+                        onValueChange = { noticeTitle = it },
+                        label = { Text("Notice Title") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("team_notice_title_input")
+                    )
+                    OutlinedTextField(
+                        value = noticeMessage,
+                        onValueChange = { noticeMessage = it },
+                        label = { Text("Message / Instructions") },
+                        minLines = 3,
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("team_notice_message_input")
+                    )
+                    if (staffOptions.isNotEmpty()) {
+                        Text(
+                            text = "Recipient:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedTargetUserId.isBlank(),
+                                onClick = { selectedTargetUserId = "" },
+                                label = { Text("All Employees") }
+                            )
+                            staffOptions.take(12).forEach { staff ->
+                                FilterChip(
+                                    selected = selectedTargetUserId == staff.id,
+                                    onClick = { selectedTargetUserId = staff.id },
+                                    label = { Text(staff.fullName) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSendingNotice && noticeTitle.isNotBlank() && noticeMessage.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson),
+                    modifier = Modifier.testTag("team_notice_send_confirm"),
+                    onClick = {
+                        val target = staffOptions.firstOrNull { it.id == selectedTargetUserId }
+                        isSendingNotice = true
+                        onSendNotice(noticeTitle.trim(), noticeMessage.trim(), target) { res ->
+                            isSendingNotice = false
+                            res.onSuccess {
+                                noticeTitle = ""
+                                noticeMessage = ""
+                                selectedTargetUserId = ""
+                                showSendDialog = false
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Notice sent to team")
+                                }
+                            }.onFailure { err ->
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to send notice")
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isSendingNotice) "Sending..." else "Send")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSendingNotice,
+                    onClick = { showSendDialog = false }
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 }
 
@@ -351,6 +496,23 @@ private fun NotificationCardItem(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
+
+            val metaParts = buildList {
+                if (notification.actorName.isNotBlank()) add("By ${notification.actorName}")
+                when (notification.recipientScope) {
+                    "ALL" -> add("All Employees")
+                    "USER" -> if (notification.targetOfficerName.isNotBlank()) add("To ${notification.targetOfficerName}")
+                    "ADMIN" -> add("Admin Alert")
+                }
+            }
+            if (metaParts.isNotEmpty()) {
+                Text(
+                    text = metaParts.joinToString(" • "),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }

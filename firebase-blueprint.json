@@ -5,136 +5,173 @@
       "description": "Authenticated Blackworm Agritech employee profile and display preferences.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the signed-in user."
-        },
-        "fullName": {
-          "type": "string",
-          "description": "Employee full name displayed on the dashboard and target sheets."
-        },
-        "role": {
-          "type": "string",
-          "description": "Employee post/designation such as Asm, Rsm, So, Zsm, or Admin."
-        },
-        "employeeCode": {
-          "type": "string",
-          "description": "Optional employee code."
-        },
-        "darkMode": {
-          "type": "boolean",
-          "description": "User UI dark theme preference."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())."
-        }
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string" },
+        "employeeCode": { "type": "string" },
+        "darkMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "fullName",
-        "role",
-        "darkMode",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "fullName", "role", "darkMode", "createdAt", "updatedAt"]
     },
-    "TargetSheet": {
-      "title": "TargetSheet",
-      "description": "Annual Target & Collection Sheet (FY April to March) for an officer.",
+    "SyncRecordEnvelope": {
+      "title": "SyncRecordEnvelope",
+      "description": "Offline-first bidirectional sync envelope for User Forms, Dealer Forms, Target Sheets, and Traveling Sheets.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID."
-        },
-        "docRef": {
-          "type": "string",
-          "description": "Document reference code such as BW/TS/2026-27."
-        },
-        "officerName": {
-          "type": "string",
-          "description": "Officer name printed on the Target & Collection Sheet."
-        },
-        "centerHq": {
-          "type": "string",
-          "description": "Center / HQ location name(s)."
-        },
-        "yearLabel": {
-          "type": "string",
-          "description": "Financial year label such as 2026-27."
-        },
-        "lySaleLakh": {
-          "type": "number",
-          "description": "Last year sale in Lakhs."
-        },
-        "targetLakh": {
-          "type": "number",
-          "description": "Annual sales target in Lakhs."
-        },
-        "lyOutstdLakh": {
-          "type": "number",
-          "description": "Last year outstanding in Lakhs."
-        },
-        "lyCollLakh": {
-          "type": "number",
-          "description": "Last year collection in Lakhs."
-        },
-        "currOutstdLakh": {
-          "type": "number",
-          "description": "Current outstanding in Lakhs."
-        },
-        "collTargetPercent": {
-          "type": "number",
-          "description": "Collection target percentage."
-        },
-        "months": {
-          "type": "array",
-          "description": "Fixed 12 monthly entries (April through March) containing target, achieve, collection, and actual collection values."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when target sheet was created (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when target sheet was last updated (FieldValue.serverTimestamp())."
-        }
+        "ownerUid": { "type": "string" },
+        "appUserId": { "type": "string" },
+        "assignedEmail": { "type": "string" },
+        "recordTitle": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "clientUpdatedAtMillis": { "type": "integer" },
+        "deleted": { "type": "boolean" },
+        "payloadJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
-        "docRef",
-        "officerName",
-        "centerHq",
-        "yearLabel",
-        "lySaleLakh",
-        "targetLakh",
-        "lyOutstdLakh",
-        "lyCollLakh",
-        "currOutstdLakh",
-        "collTargetPercent",
-        "months",
-        "createdAt",
-        "updatedAt"
+        "ownerUid", "appUserId", "recordTitle", "updatedByName",
+        "clientUpdatedAtMillis", "deleted", "payloadJson", "createdAt", "updatedAt"
+      ]
+    },
+    "PriceListItem": {
+      "title": "PriceListItem",
+      "description": "Company product price list entry synced across offline and online sessions.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "appUserId": { "type": "string" },
+        "sharedWithTeam": { "type": "boolean" },
+        "productName": { "type": "string" },
+        "packSize": { "type": "string" },
+        "mrp": { "type": "number" },
+        "dealerRate": { "type": "number" },
+        "gstPercent": { "type": "number" },
+        "category": { "type": "string" },
+        "notes": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "clientUpdatedAtMillis": { "type": "integer" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "appUserId", "sharedWithTeam", "productName", "packSize",
+        "mrp", "dealerRate", "gstPercent", "category", "notes", "updatedByName",
+        "clientUpdatedAtMillis", "deleted", "createdAt", "updatedAt"
+      ]
+    },
+    "OutstandingItem": {
+      "title": "OutstandingItem",
+      "description": "Dealer outstanding balance entry with verified shop name, mobile number, and amount.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "appUserId": { "type": "string" },
+        "assignedEmail": { "type": "string" },
+        "dealerName": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "outstandingAmount": { "type": "number" },
+        "needsReview": { "type": "boolean" },
+        "reviewNote": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "clientUpdatedAtMillis": { "type": "integer" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "appUserId", "dealerName", "mobileNumber", "outstandingAmount",
+        "needsReview", "reviewNote", "updatedByName", "clientUpdatedAtMillis",
+        "deleted", "createdAt", "updatedAt"
+      ]
+    },
+    "SyncConflict": {
+      "title": "SyncConflict",
+      "description": "Concurrent offline/online edit conflict logged for Admin review.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "entityType": { "type": "string" },
+        "recordId": { "type": "string" },
+        "recordTitle": { "type": "string" },
+        "localUserName": { "type": "string" },
+        "localUpdatedAtMillis": { "type": "integer" },
+        "remoteUpdatedAtMillis": { "type": "integer" },
+        "localSummary": { "type": "string" },
+        "remoteSummary": { "type": "string" },
+        "localPayloadJson": { "type": "string" },
+        "remotePayloadJson": { "type": "string" },
+        "status": { "type": "string" },
+        "resolvedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "entityType", "recordId", "recordTitle", "localUserName",
+        "localUpdatedAtMillis", "remoteUpdatedAtMillis", "localSummary", "remoteSummary",
+        "localPayloadJson", "remotePayloadJson", "status", "resolvedByName",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Company branding logo sync and Admin credential/backup vault configuration.",
+      "type": "object",
+      "properties": {
+        "configType": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "companyName": { "type": "string" },
+        "logoBase64": { "type": "string" },
+        "ownerFullName": { "type": "string" },
+        "ownerLoginId": { "type": "string" },
+        "ownerPasswordHash": { "type": "string" },
+        "ownerRole": { "type": "string" },
+        "autoBackupEnabled": { "type": "boolean" },
+        "updatedByName": { "type": "string" },
+        "clientUpdatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["configType", "updatedByName", "clientUpdatedAtMillis", "createdAt", "updatedAt"]
+    },
+    "CloudBackupSnapshot": {
+      "title": "CloudBackupSnapshot",
+      "description": "Admin-only GZIP compressed and SHA-256 verified full database disaster-recovery snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "compressionAlgo": { "type": "string" },
+        "sha256Checksum": { "type": "string" },
+        "rawBytes": { "type": "integer" },
+        "compressedBytes": { "type": "integer" },
+        "recordCount": { "type": "integer" },
+        "summaryLabel": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "clientUpdatedAtMillis": { "type": "integer" },
+        "compressedPayloadBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "compressionAlgo", "sha256Checksum", "rawBytes",
+        "compressedBytes", "recordCount", "summaryLabel", "createdByName",
+        "clientUpdatedAtMillis", "compressedPayloadBase64", "createdAt", "updatedAt"
       ]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": "UserProfile",
-      "description": "Per-user employee profile document."
-    },
-    "/users/{userId}/targetSheets/{sheetId}": {
-      "schema": "TargetSheet",
-      "description": "Target & Collection Sheets authored by the authenticated user."
-    }
+    "/users/{userId}": { "schema": "UserProfile", "description": "Per-user employee profile document." },
+    "/sync_user_forms/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Employee/User Forms." },
+    "/sync_dealer_forms/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Dealership Applications." },
+    "/sync_target_sheets/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Target & Collection Sheets." },
+    "/sync_traveling_sheets/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Monthly Traveling Sheets." },
+    "/price_list_items/{itemId}": { "schema": "PriceListItem", "description": "Synced Company Price List items." },
+    "/outstanding_items/{itemId}": { "schema": "OutstandingItem", "description": "Synced Dealer Outstanding items." },
+    "/sync_conflicts/{conflictId}": { "schema": "SyncConflict", "description": "Concurrent edit conflicts for Admin review." },
+    "/app_config/{configId}": { "schema": "AppConfig", "description": "Company branding and Admin cloud recovery config." },
+    "/cloud_backup_snapshots/{snapshotId}": { "schema": "CloudBackupSnapshot", "description": "GZIP compressed disaster-recovery cloud snapshots." }
   }
 }

@@ -13,8 +13,9 @@ data class UserProfile(
     val isOwnerAdmin: Boolean = true,
     val isAuthenticated: Boolean = false,
     val hasOwnerCredentials: Boolean = false,
-    val ownerLoginId: String = "owner",
+    val ownerLoginId: String = "Admin",
     val devLoginBypass: Boolean = true,
+    val linkedEmail: String = "",
     val allowedModuleIds: Set<String> = DashboardModule.entries.map { it.id }.toSet()
 ) {
     val isAdmin: Boolean
@@ -75,6 +76,12 @@ data class TargetSheet(
     val currOutstdLakh: Double = 0.0,
     val collTargetPercent: Double = 50.0,
     val months: List<MonthTargetEntry> = defaultFiscalMonths(),
+    val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
+    val syncError: String = "",
+    val ownerUid: String = "",
+    val updatedByName: String = "",
+    val isDeleted: Boolean = false,
+    val syncedAtMillis: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
@@ -135,5 +142,11 @@ data class TargetSheet(
             FISCAL_MONTH_NAMES.mapIndexed { idx, name ->
                 MonthTargetEntry(sr = idx + 1, monthName = name)
             }
+
+        fun computeCollectionTarget(achieveLakh: Double?, collTargetPercent: Double): Double? {
+            if (achieveLakh == null) return null
+            val safePct = collTargetPercent.coerceIn(0.0, 100.0)
+            return achieveLakh * (safePct / 100.0)
+        }
     }
 }

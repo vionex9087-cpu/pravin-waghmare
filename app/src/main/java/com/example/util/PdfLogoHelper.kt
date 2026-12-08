@@ -1,15 +1,19 @@
 package com.example.util
 
+import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import com.example.R
 
 object PdfLogoHelper {
 
     fun drawCompanyLogo(
+        context: Context,
         canvas: Canvas,
         logoPath: String,
         left: Float,
@@ -17,7 +21,10 @@ object PdfLogoHelper {
         boxWidth: Float,
         boxHeight: Float
     ) {
-        val bitmap = PhotoStorageHelper.decodeScaledBitmap(logoPath, 320)
+        val customBitmap = PhotoStorageHelper.decodeScaledBitmap(logoPath, 320)
+        val bitmap = customBitmap ?: runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.company_logo_official)
+        }.getOrNull()
         if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
             val scale = minOf(boxWidth / bitmap.width.toFloat(), boxHeight / bitmap.height.toFloat())
             val drawW = bitmap.width * scale
@@ -29,7 +36,7 @@ object PdfLogoHelper {
             return
         }
 
-        // Default vector BA BLACKWORM fallback
+        // Minimal fallback if bitmap decode is unavailable
         val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#16A34A") }
         val orangePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B") }
         val logoX = left + (boxWidth - 38f) / 2f
