@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
+import com.example.data.CompanyProfileInfo
 import com.example.data.TravelingSheetRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,7 +29,12 @@ object TravelingSheetPdfGenerator {
         else String.format(Locale.US, "%.2f", value)
     }
 
-    suspend fun generatePdfFile(context: Context, record: TravelingSheetRecord, logoPath: String = ""): File {
+    suspend fun generatePdfFile(
+        context: Context,
+        record: TravelingSheetRecord,
+        logoPath: String = "",
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
+    ): File {
         return withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "traveling_sheets").apply { mkdirs() }
             val safeOfficer = record.officerName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "Officer" }
@@ -38,64 +44,85 @@ object TravelingSheetPdfGenerator {
             val document = PdfDocument()
             val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
             val page = document.startPage(pageInfo)
-            val canvas = page.canvas
+            drawSheetToCanvas(
+                context = context,
+                canvas = page.canvas,
+                record = record,
+                logoPath = logoPath,
+                companyProfile = companyProfile
+            )
+            document.finishPage(page)
+            FileOutputStream(targetFile).use { out -> document.writeTo(out) }
+            document.close()
+            targetFile
+        }
+    }
 
-            val margin = 18f
-            val contentW = PAGE_WIDTH - margin * 2
+    internal fun drawSheetToCanvas(
+        context: Context,
+        canvas: android.graphics.Canvas,
+        record: TravelingSheetRecord,
+        logoPath: String = "",
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
+    ) {
+        val margin = 18f
+        val contentW = PAGE_WIDTH - margin * 2
 
             val navyBg = Paint().apply { color = Color.parseColor("#0F172A") }
             val redTotalBg = Paint().apply { color = Color.parseColor("#EF4444") }
             val summaryBoxBg = Paint().apply { color = Color.parseColor("#F8FAFC") }
 
-            val borderPaint = Paint().apply {
-                color = Color.parseColor("#1E293B")
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0F172A")
                 style = Paint.Style.STROKE
-                strokeWidth = 0.85f
+                strokeWidth = 0.95f
             }
-            val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#090D16")
+            val appTypefaceBold = Typeface.create("sans-serif", Typeface.BOLD)
+            val paintFlags = Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG
+            val darkPaint = Paint(paintFlags).apply {
+                color = Color.BLACK
+                textSize = 7.6f
+                typeface = appTypefaceBold
+            }
+            val darkCenterPaint = Paint(paintFlags).apply {
+                color = Color.BLACK
                 textSize = 7.4f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            val darkCenterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#090D16")
-                textSize = 7.2f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = appTypefaceBold
                 textAlign = Paint.Align.CENTER
             }
-            val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#090D16")
-                textSize = 7.0f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            val sundayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#DC2626")
+            val routePaint = Paint(paintFlags).apply {
+                color = Color.BLACK
                 textSize = 7.2f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = appTypefaceBold
+            }
+            val sundayPaint = Paint(paintFlags).apply {
+                color = Color.parseColor("#B91C1C")
+                textSize = 7.4f
+                typeface = appTypefaceBold
                 textAlign = Paint.Align.CENTER
             }
-            val blueKmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#1D4ED8")
-                textSize = 7.2f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            val blueKmPaint = Paint(paintFlags).apply {
+                color = Color.parseColor("#1E3A8A")
+                textSize = 7.5f
+                typeface = appTypefaceBold
                 textAlign = Paint.Align.CENTER
             }
-            val greenSubtotalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#047857")
-                textSize = 7.2f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            val greenSubtotalPaint = Paint(paintFlags).apply {
+                color = Color.parseColor("#065F46")
+                textSize = 7.4f
+                typeface = appTypefaceBold
                 textAlign = Paint.Align.CENTER
             }
-            val whiteBannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val whiteBannerPaint = Paint(paintFlags).apply {
                 color = Color.WHITE
-                textSize = 9.5f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 9.8f
+                typeface = appTypefaceBold
                 textAlign = Paint.Align.CENTER
             }
-            val whiteCellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val whiteCellPaint = Paint(paintFlags).apply {
                 color = Color.WHITE
-                textSize = 7.2f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 7.4f
+                typeface = appTypefaceBold
                 textAlign = Paint.Align.CENTER
             }
 
@@ -106,21 +133,41 @@ object TravelingSheetPdfGenerator {
 
             // Header center
             val centerX = 308f
+            val headerLeft = 124f
+            val headerWidth = (PAGE_WIDTH - margin - 68f) - headerLeft
             val headerTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#C62828")
                 textSize = 15.5f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText("BLACKWORM AGRITECH PVT LTD", centerX, y + 14f, headerTitle)
+            PdfExportHelper.drawFittedTextInBox(
+                canvas = canvas,
+                text = companyProfile.displayCompanyName,
+                left = headerLeft,
+                top = y,
+                width = headerWidth,
+                height = 18f,
+                basePaint = headerTitle,
+                horizontalPadding = 2f,
+                minTextSize = 9.0f,
+                centered = true
+            )
             val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#090D16")
                 textSize = 7f
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText("CIN : U01409PN2022PTC217246, GST No. 27AALCB3069J1ZC", centerX, y + 24f, subPaint)
-            canvas.drawText("Address - Gat No 17 Vijaynagar (Mhaisal), Tal - Miraj, Dist - Sangli. 416409.", centerX, y + 33f, subPaint)
-            canvas.drawText("+91 7798716201      •      blackwormagritechpvtltd@gmail.com", centerX, y + 43f, subPaint)
+            val infoLines = listOfNotNull(
+                companyProfile.cinGstDisplayLine.takeIf { it.isNotBlank() },
+                companyProfile.displayAddress.takeIf { it.isNotBlank() }?.let { "Address - $it" },
+                companyProfile.contactDisplayLine.takeIf { it.isNotBlank() }
+            )
+            var subY = y + 24f
+            infoLines.forEach { line ->
+                canvas.drawText(line, centerX, subY, subPaint)
+                subY += 9.5f
+            }
 
             // Photo Box top right
             val photoSize = 62f
@@ -128,9 +175,9 @@ object TravelingSheetPdfGenerator {
             val photoTop = y - 2f
             val photoRect = Rect(photoLeft.toInt(), photoTop.toInt(), (photoLeft + photoSize).toInt(), (photoTop + photoSize).toInt())
             canvas.drawRect(photoRect, borderPaint)
-            val bmp = PhotoStorageHelper.decodeScaledBitmap(record.photoPath, 256)
-            if (bmp != null) {
-                canvas.drawBitmap(bmp, null, photoRect, null)
+            val bmp = PhotoStorageHelper.decodeScaledBitmap(record.photoPath, 512)
+            if (bmp != null && bmp.width > 0 && bmp.height > 0) {
+                PdfExportHelper.drawCenterCroppedBitmap(canvas, bmp, photoRect, padding = 1.5f)
             } else {
                 val pTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor("#475569")
@@ -231,46 +278,56 @@ object TravelingSheetPdfGenerator {
                 y += rowH
             }
 
+            // Always compute authoritative totals from day entries so no sheet ever shows blank/zero totals
+            val computedOpeningTotal = record.days.sumOf { it.openingKm }
+            val computedClosingTotal = record.days.sumOf { it.closingKm }
+            val computedKmTotal = record.days.sumOf { it.km }.let { if (it > 0) it else record.totalKm }
+            val computedAmountTotal = record.days.sumOf { it.amount }.let { if (it > 0.0) it else record.totalAmount }
+            val computedOtherTotal = record.days.sumOf { it.otherExpense }.let { if (it > 0.0) it else record.totalOtherExpense }
+            val computedGrandTotal = (computedAmountTotal + computedOtherTotal).let { if (it > 0.0) it else record.totalExpensesAmount }
+
             // TOTAL row
-            val totalH = 20f
+            val totalH = 22f
             canvas.drawRect(margin, y, colLefts[8], y + totalH, navyBg)
             canvas.drawRect(colLefts[8], y, colLefts[9], y + totalH, redTotalBg)
-            canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + totalH, borderPaint)
-            canvas.drawText("TOTAL", (colLefts[0] + colLefts[3]) / 2f, y + 13.5f, whiteCellPaint)
-            canvas.drawText("-", (colLefts[3] + colLefts[4]) / 2f, y + 13.5f, whiteCellPaint)
-            canvas.drawText("-", (colLefts[4] + colLefts[5]) / 2f, y + 13.5f, whiteCellPaint)
-            PdfExportHelper.drawFittedTextInBox(canvas, record.totalKm.toString(), colLefts[5], y, colLefts[6] - colLefts[5], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.2f, centered = true)
-            PdfExportHelper.drawFittedTextInBox(canvas, formatMoney(record.totalAmount), colLefts[6], y, colLefts[7] - colLefts[6], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.0f, centered = true)
-            PdfExportHelper.drawFittedTextInBox(canvas, formatMoney(record.totalOtherExpense), colLefts[7], y, colLefts[8] - colLefts[7], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.0f, centered = true)
-            PdfExportHelper.drawFittedTextInBox(canvas, formatMoney(record.totalExpensesAmount), colLefts[8], y, colLefts[9] - colLefts[8], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.0f, centered = true)
+            for (i in 0 until 9) {
+                canvas.drawRect(colLefts[i], y, colLefts[i + 1], y + totalH, borderPaint)
+            }
+            PdfExportHelper.drawFittedTextInBox(canvas, "TOTAL", colLefts[0], y, colLefts[3] - colLefts[0], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 6.0f, centered = true)
+            PdfExportHelper.drawFittedTextInBox(canvas, computedOpeningTotal.toString(), colLefts[3], y, colLefts[4] - colLefts[3], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.6f, centered = true)
+            PdfExportHelper.drawFittedTextInBox(canvas, computedClosingTotal.toString(), colLefts[4], y, colLefts[5] - colLefts[4], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.6f, centered = true)
+            PdfExportHelper.drawFittedTextInBox(canvas, computedKmTotal.toString(), colLefts[5], y, colLefts[6] - colLefts[5], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.6f, centered = true)
+            PdfExportHelper.drawFittedTextInBox(canvas, formatMoney(computedAmountTotal), colLefts[6], y, colLefts[7] - colLefts[6], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.4f, centered = true)
+            PdfExportHelper.drawFittedTextInBox(canvas, formatMoney(computedOtherTotal), colLefts[7], y, colLefts[8] - colLefts[7], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.4f, centered = true)
+            PdfExportHelper.drawFittedTextInBox(canvas, formatMoney(computedGrandTotal), colLefts[8], y, colLefts[9] - colLefts[8], totalH, whiteCellPaint, horizontalPadding = 2f, minTextSize = 5.4f, centered = true)
             y += totalH
 
             // Summary bar
-            val sumH = 42f
+            val sumH = 44f
             val midX = margin + contentW / 2f
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + sumH, summaryBoxBg)
             canvas.drawRect(margin, y, PAGE_WIDTH - margin, y + sumH, borderPaint)
 
-            val sumLabelP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#334155")
-                textSize = 7f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            val sumLabelP = Paint(paintFlags).apply {
+                color = Color.parseColor("#1E293B")
+                textSize = 7.4f
+                typeface = appTypefaceBold
                 textAlign = Paint.Align.CENTER
             }
-            val sumValP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#090D16")
-                textSize = 11.5f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            val sumValP = Paint(paintFlags).apply {
+                color = Color.BLACK
+                textSize = 12f
+                typeface = appTypefaceBold
                 textAlign = Paint.Align.CENTER
             }
-            val totalExpLabelP = Paint(sumLabelP).apply { color = Color.parseColor("#C62828") }
-            val totalExpValP = Paint(sumValP).apply { color = Color.parseColor("#C62828") }
+            val totalExpLabelP = Paint(sumLabelP).apply { color = Color.parseColor("#B91C1C") }
+            val totalExpValP = Paint(sumValP).apply { color = Color.parseColor("#B91C1C") }
 
-            canvas.drawText("SUBTOTAL", margin + contentW * 0.25f, y + 14f, sumLabelP)
-            canvas.drawText(formatMoney(record.totalAmount), margin + contentW * 0.25f, y + 31f, sumValP)
+            canvas.drawText("SUBTOTAL (TRAVEL)", margin + contentW * 0.25f, y + 15f, sumLabelP)
+            canvas.drawText(formatMoney(computedAmountTotal), margin + contentW * 0.25f, y + 32f, sumValP)
 
-            canvas.drawText("TOTAL EXPENSES AMOUNT", midX + contentW * 0.25f, y + 14f, totalExpLabelP)
-            canvas.drawText(formatMoney(record.totalExpensesAmount), midX + contentW * 0.25f, y + 31f, totalExpValP)
+            canvas.drawText("TOTAL EXPENSES AMOUNT", midX + contentW * 0.25f, y + 15f, totalExpLabelP)
+            canvas.drawText(formatMoney(computedGrandTotal), midX + contentW * 0.25f, y + 32f, totalExpValP)
             y += sumH
 
             // Signatures Box
@@ -305,21 +362,25 @@ object TravelingSheetPdfGenerator {
             canvas.drawText("DIRECTOR / MD", rightSigX, y + 20f, sigNameP)
             canvas.drawLine(rightSigX - 90f, y + 33f, rightSigX + 90f, y + 33f, borderPaint)
             canvas.drawText("AUTHORIZED SIGNATORY", rightSigX, y + 44f, darkCenterPaint)
-
-            document.finishPage(page)
-            FileOutputStream(targetFile).use { out -> document.writeTo(out) }
-            document.close()
-            targetFile
-        }
     }
 
-    suspend fun downloadPdf(context: Context, record: TravelingSheetRecord, logoPath: String = ""): Pair<android.net.Uri, String> {
-        val file = generatePdfFile(context, record, logoPath)
+    suspend fun downloadPdf(
+        context: Context,
+        record: TravelingSheetRecord,
+        logoPath: String = "",
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
+    ): Pair<android.net.Uri, String> {
+        val file = generatePdfFile(context, record, logoPath, companyProfile)
         return PdfExportHelper.savePdfToDownloads(context, file, file.name)
     }
 
-    suspend fun generateAndSharePdf(context: Context, record: TravelingSheetRecord, logoPath: String = "") {
-        val file = generatePdfFile(context, record, logoPath)
+    suspend fun generateAndSharePdf(
+        context: Context,
+        record: TravelingSheetRecord,
+        logoPath: String = "",
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
+    ) {
+        val file = generatePdfFile(context, record, logoPath, companyProfile)
         PdfExportHelper.sharePdfFile(
             context = context,
             pdfFile = file,

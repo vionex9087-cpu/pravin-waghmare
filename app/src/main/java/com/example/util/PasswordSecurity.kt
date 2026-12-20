@@ -66,7 +66,12 @@ object PasswordSecurity {
             val key = getOrCreateVaultKey()
             encryptWithKey(clean, key, SEALED_PREFIX)
         } catch (_: Throwable) {
-            ""
+            try {
+                val fallback = getOrCreatePrefsFallbackKey()
+                encryptWithKey(clean, fallback, SEALED_PREFIX)
+            } catch (_: Throwable) {
+                ""
+            }
         }
     }
 
@@ -78,9 +83,16 @@ object PasswordSecurity {
             // Compatibility for pre-existing legacy rows
             return clean
         }
-        return try {
+        val primary = try {
             val key = getOrCreateVaultKey()
             decryptWithKey(clean, key, SEALED_PREFIX)
+        } catch (_: Throwable) {
+            ""
+        }
+        if (primary.isNotEmpty()) return primary
+        return try {
+            val fallback = getOrCreatePrefsFallbackKey()
+            decryptWithKey(clean, fallback, SEALED_PREFIX)
         } catch (_: Throwable) {
             ""
         }
@@ -152,7 +164,11 @@ object PasswordSecurity {
     private fun getOrCreateVaultKey(): SecretKey {
         return try {
             val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            val existing = (ks.getEntry(KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            val byKey = runCatching { ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey }.getOrNull()
+            if (byKey != null) return byKey
+            val existing = runCatching {
+                (ks.getEntry(KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            }.getOrNull()
             if (existing != null) return existing
 
             val specClass = Class.forName("android.security.keystore.KeyGenParameterSpec\$Builder")
@@ -177,10 +193,13 @@ object PasswordSecurity {
             keyGen.init(spec)
             keyGen.generateKey()
         } catch (_: Throwable) {
-            // Persistent device-private AES-256 fallback when AndroidKeyStore is unavailable (OEM keystore/JVM tests)
-            jvmFallbackKey ?: synchronized(this) {
-                jvmFallbackKey ?: loadOrCreatePrefsFallbackKey().also { jvmFallbackKey = it }
-            }
+            getOrCreatePrefsFallbackKey()
+        }
+    }
+
+    private fun getOrCreatePrefsFallbackKey(): SecretKey {
+        return jvmFallbackKey ?: synchronized(this) {
+            jvmFallbackKey ?: loadOrCreatePrefsFallbackKey().also { jvmFallbackKey = it }
         }
     }
 
@@ -250,6 +269,19 @@ object PasswordSecurity {
                 append(chars[random.nextInt(chars.length)])
             }
         }
+    }
+
+    fun sha256Hex(input: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        return md.digest(input.toByteArray(Charsets.UTF_8)).toHex()
+    }
+
+    fun deriveCloudAccessSecret(companyId: String, loginId: String, rawPassword: String): String {
+        val cleanCompany = companyId.trim().uppercase(java.util.Locale.US)
+        val cleanLogin = loginId.trim().lowercase(java.util.Locale.US)
+        val cleanPass = rawPassword.trim()
+        if (cleanCompany.isEmpty() || cleanLogin.isEmpty() || cleanPass.isEmpty()) return ""
+        return sha256Hex("bw_cloud_link_v1|$cleanCompany|$cleanLogin|$cleanPass")
     }
 
     private fun derive(password: String, salt: ByteArray): ByteArray {

@@ -14,16 +14,104 @@ object SyncStatusCatalog {
     const val SYNC_FAILED = "SYNC_FAILED"
 }
 
+object PriceListMetaCodec {
+    private const val MARKER_PREFIX = "[[BWM|"
+    private const val MARKER_SUFFIX = "]]"
+
+    data class DecodedMeta(
+        val visibleNotes: String,
+        val srNo: String = "",
+        val productGrade: String = "",
+        val basicRate: Double = 0.0,
+        val effectivePeriod: String = "",
+        val sortOrder: Int = 0
+    )
+
+    private fun sanitizeToken(raw: String): String =
+        raw.trim().replace("|", "/").replace("]]", ")")
+
+    fun encodeSyncNotes(entity: PriceListItemEntity): String {
+        val visible = stripMeta(entity.notes).trim()
+        val parts = mutableListOf<String>()
+        if (entity.srNo.isNotBlank()) parts.add("sr=${sanitizeToken(entity.srNo).take(20)}")
+        if (entity.productGrade.isNotBlank()) parts.add("g=${sanitizeToken(entity.productGrade).take(140)}")
+        if (entity.basicRate > 0.0) {
+            val formatted = if (entity.basicRate % 1.0 == 0.0) {
+                entity.basicRate.toLong().toString()
+            } else {
+                String.format(java.util.Locale.US, "%.2f", entity.basicRate)
+            }
+            parts.add("b=$formatted")
+        }
+        if (entity.effectivePeriod.isNotBlank()) parts.add("p=${sanitizeToken(entity.effectivePeriod).take(60)}")
+        if (entity.sortOrder != 0) parts.add("o=${entity.sortOrder}")
+        if (parts.isEmpty()) return visible.take(500)
+        val metaBlock = "$MARKER_PREFIX${parts.joinToString("|")}$MARKER_SUFFIX"
+        val maxVisible = (500 - metaBlock.length - 1).coerceAtLeast(0)
+        val trimmedVisible = visible.take(maxVisible)
+        return if (trimmedVisible.isNotEmpty()) "$trimmedVisible\n$metaBlock" else metaBlock.take(500)
+    }
+
+    fun decodeSyncNotes(rawNotes: String): DecodedMeta {
+        val start = rawNotes.indexOf(MARKER_PREFIX)
+        if (start < 0) return DecodedMeta(visibleNotes = rawNotes.trim())
+        val end = rawNotes.indexOf(MARKER_SUFFIX, start + MARKER_PREFIX.length)
+        if (end < 0) return DecodedMeta(visibleNotes = rawNotes.trim())
+        val visible = (rawNotes.substring(0, start) + rawNotes.substring(end + MARKER_SUFFIX.length)).trim()
+        val payload = rawNotes.substring(start + MARKER_PREFIX.length, end)
+        var sr = ""
+        var grade = ""
+        var basic = 0.0
+        var period = ""
+        var order = 0
+        payload.split("|").forEach { token ->
+            val idx = token.indexOf('=')
+            if (idx > 0) {
+                val k = token.substring(0, idx)
+                val v = token.substring(idx + 1)
+                when (k) {
+                    "sr" -> sr = v.trim()
+                    "g" -> grade = v.trim()
+                    "b" -> basic = v.toDoubleOrNull()?.takeIf { it >= 0.0 } ?: 0.0
+                    "p" -> period = v.trim()
+                    "o" -> order = v.toIntOrNull() ?: 0
+                }
+            }
+        }
+        return DecodedMeta(
+            visibleNotes = visible,
+            srNo = sr,
+            productGrade = grade,
+            basicRate = basic,
+            effectivePeriod = period,
+            sortOrder = order
+        )
+    }
+
+    fun stripMeta(rawNotes: String): String {
+        val start = rawNotes.indexOf(MARKER_PREFIX)
+        if (start < 0) return rawNotes.trim()
+        val end = rawNotes.indexOf(MARKER_SUFFIX, start + MARKER_PREFIX.length)
+        if (end < 0) return rawNotes.trim()
+        return (rawNotes.substring(0, start) + rawNotes.substring(end + MARKER_SUFFIX.length)).trim()
+    }
+}
+
 data class PriceListItemRecord(
     val id: String = "",
     val userId: String = "",
     val ownerUid: String = "",
+    val srNo: String = "",
     val productName: String = "",
+    val productGrade: String = "",
     val packSize: String = "",
+    val basicRate: Double = 0.0,
     val mrp: Double = 0.0,
     val dealerRate: Double = 0.0,
     val gstPercent: Double = 0.0,
     val category: String = "",
+    val effectivePeriod: String = "",
+    val sortOrder: Int = 0,
     val notes: String = "",
     val updatedByName: String = "",
     val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
@@ -82,6 +170,14 @@ data class SyncSummaryItem(
     val syncError: String
 )
 
+data class RealtimeSyncTelemetry(
+    val isActive: Boolean = false,
+    val activeListenerCount: Int = 0,
+    val hasPendingWrites: Boolean = false,
+    val isFromCache: Boolean = false,
+    val lastServerAckMillis: Long = 0L
+)
+
 data class SyncOverviewState(
     val isOnline: Boolean = false,
     val isCloudLinked: Boolean = false,
@@ -93,12 +189,17 @@ data class SyncOverviewState(
     val failedCount: Int = 0,
     val openConflictCount: Int = 0,
     val lastSyncedAtMillis: Long = 0L,
-    val lastError: String = ""
+    val lastError: String = "",
+    val isRealtimeActive: Boolean = false,
+    val hasPendingCloudWrites: Boolean = false,
+    val isFromCache: Boolean = false,
+    val lastServerAckMillis: Long = 0L,
+    val realtimeStatusLabel: String = ""
 ) {
     val overallStatus: String
         get() = when {
             failedCount > 0 -> SyncStatusCatalog.SYNC_FAILED
-            pendingCount > 0 -> SyncStatusCatalog.PENDING_SYNC
+            pendingCount > 0 || hasPendingCloudWrites -> SyncStatusCatalog.PENDING_SYNC
             else -> SyncStatusCatalog.SYNCED
         }
 }
@@ -140,12 +241,17 @@ data class PriceListItemEntity(
     @PrimaryKey val id: String,
     val userId: String = "",
     val ownerUid: String = "",
+    val srNo: String = "",
     val productName: String,
+    val productGrade: String = "",
     val packSize: String = "",
+    val basicRate: Double = 0.0,
     val mrp: Double = 0.0,
     val dealerRate: Double = 0.0,
     val gstPercent: Double = 0.0,
     val category: String = "",
+    val effectivePeriod: String = "",
+    val sortOrder: Int = 0,
     val notes: String = "",
     val updatedByName: String = "",
     val syncStatus: String = SyncStatusCatalog.PENDING_SYNC,
@@ -200,13 +306,18 @@ fun PriceListItemEntity.toDomain() = PriceListItemRecord(
     id = id,
     userId = userId,
     ownerUid = ownerUid,
+    srNo = srNo,
     productName = productName,
+    productGrade = productGrade,
     packSize = packSize,
+    basicRate = basicRate,
     mrp = mrp,
     dealerRate = dealerRate,
     gstPercent = gstPercent,
     category = category,
-    notes = notes,
+    effectivePeriod = effectivePeriod,
+    sortOrder = sortOrder,
+    notes = PriceListMetaCodec.stripMeta(notes),
     updatedByName = updatedByName,
     syncStatus = syncStatus,
     syncError = syncError,
@@ -224,13 +335,18 @@ fun PriceListItemRecord.toEntity(
     id = resolvedId,
     userId = userId.trim(),
     ownerUid = ownerUid.trim(),
+    srNo = srNo.trim(),
     productName = productName.trim(),
+    productGrade = productGrade.trim(),
     packSize = packSize.trim(),
+    basicRate = basicRate.coerceIn(0.0, 10_000_000.0),
     mrp = mrp.coerceIn(0.0, 10_000_000.0),
     dealerRate = dealerRate.coerceIn(0.0, 10_000_000.0),
     gstPercent = gstPercent.coerceIn(0.0, 100.0),
     category = category.trim(),
-    notes = notes.trim(),
+    effectivePeriod = effectivePeriod.trim(),
+    sortOrder = sortOrder,
+    notes = PriceListMetaCodec.stripMeta(notes),
     updatedByName = updatedByName.trim(),
     syncStatus = syncStatus,
     syncError = syncError,
@@ -322,7 +438,7 @@ fun SyncConflictRecord.toEntity(resolvedId: String) = SyncConflictEntity(
 
 @Dao
 interface PriceListDao {
-    @Query("SELECT * FROM price_list_items WHERE isDeleted = 0 ORDER BY productName ASC")
+    @Query("SELECT * FROM price_list_items WHERE isDeleted = 0 ORDER BY sortOrder ASC, category ASC, productName ASC")
     fun observeAll(): Flow<List<PriceListItemEntity>>
 
     @Query("SELECT * FROM price_list_items")

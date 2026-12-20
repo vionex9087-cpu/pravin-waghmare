@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -23,8 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import com.example.ui.icons.CloudDone
-import com.example.ui.icons.CloudOff
 import com.example.ui.icons.PersonAdd
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Add
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.SyncOverviewState
 import com.example.data.UserFormRecord
+import com.example.ui.components.AutoFitSingleLineText
 import com.example.ui.components.BlackwormBottomBar
 import com.example.ui.model.BottomNavTab
 import com.example.ui.theme.BrandCrimson
@@ -83,18 +86,23 @@ fun UserManagementScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val effectiveAllowedModules = if (isAdmin) null else allowedModuleIds
 
+    BackHandler(onBack = onBack)
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
+            ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(horizontal = 6.dp),
+                            .height(58.dp)
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -115,20 +123,35 @@ fun UserManagementScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        if (isAdmin) {
+                            Button(
+                                onClick = { onOpenFullProfileForm(null) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BrandCrimson,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("create_user_form_fab")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.um_add_user),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Add",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
-        },
-        floatingActionButton = {
-            if (isAdmin) {
-                FloatingActionButton(
-                    onClick = { onOpenFullProfileForm(null) },
-                    containerColor = BrandCrimson,
-                    contentColor = Color.White,
-                    modifier = Modifier.testTag("create_user_form_fab")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.um_add_user))
                 }
             }
         },
@@ -143,7 +166,8 @@ fun UserManagementScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .imePadding(),
             contentAlignment = Alignment.TopCenter
         ) {
             when (formsState) {
@@ -181,9 +205,10 @@ fun UserManagementScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .widthIn(max = 460.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 2.dp
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -252,42 +277,6 @@ fun UserManagementScreen(
                                 .fillMaxSize()
                                 .widthIn(max = 720.dp)
                         ) {
-                            if (isAdmin) {
-                                Surface(
-                                    onClick = onOpenSyncCenter,
-                                    color = if (syncOverview.isCloudLinked) UserFormGreenBg else BrandCrimson.copy(alpha = 0.08f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("user_management_cloud_banner")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (syncOverview.isCloudLinked) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
-                                            contentDescription = null,
-                                            tint = if (syncOverview.isCloudLinked) UserFormGreen else BrandCrimson,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = if (syncOverview.isCloudLinked) {
-                                                "Company Team Cloud Active (${allUsers.size} staff) • Add Gmail ID in User Form for instant phone sign-in."
-                                            } else {
-                                                "Tap here to connect Company Cloud Sync before employees sign in on new phones."
-                                            },
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (syncOverview.isCloudLinked) UserFormGreen else BrandCrimsonDark,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            }
                             if (isAdmin || allUsers.size > 1) {
                                 Surface(color = MaterialTheme.colorScheme.surface) {
                                     OutlinedTextField(
@@ -298,7 +287,7 @@ fun UserManagementScreen(
                                             Icon(Icons.Outlined.Search, contentDescription = null)
                                         },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -310,16 +299,20 @@ fun UserManagementScreen(
 
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                contentPadding = PaddingValues(vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
                                 items(items = filteredUsers, key = { it.id }) { form ->
                                     UserSimpleListItem(
                                         record = form,
                                         onClick = { onOpenFullProfileForm(form) }
                                     )
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                        thickness = 0.8.dp
+                                    )
                                 }
-                                item { Spacer(modifier = Modifier.height(76.dp)) }
+                                item { Spacer(modifier = Modifier.height(24.dp)) }
                             }
                         }
                     }
@@ -335,52 +328,39 @@ private fun UserSimpleListItem(
     onClick: () -> Unit
 ) {
     val officerName = record.fullName.ifBlank { "Unnamed Officer" }
-    val employeeCode = record.empCode.ifBlank { record.autoCodeLabel }
+    val employeeCode = com.example.data.OperationsAccessHelper.displayEmployeeBadge(record)
 
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp)
             .testTag("user_form_card_${record.id}"),
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                color = BrandCrimson.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, BrandCrimson.copy(alpha = 0.22f))
-            ) {
-                Text(
-                    text = employeeCode,
-                    color = BrandCrimsonDark,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            Text(
-                text = officerName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        Text(
+            text = employeeCode,
+            color = BrandCrimsonDark,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.widthIn(min = 56.dp)
+        )
+        AutoFitSingleLineText(
+            text = officerName,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxFontSize = 15.sp,
+            minFontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }

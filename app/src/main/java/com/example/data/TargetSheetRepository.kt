@@ -63,12 +63,94 @@ class TargetSheetRepository(
         }
     }
 
+    suspend fun registerCompanyAdmin(
+        fullName: String,
+        mobileNumber: String,
+        emailId: String,
+        dateOfBirth: String,
+        loginId: String,
+        rawPassword: String,
+        companyName: String = "",
+        companyId: String = ""
+    ): Result<String> {
+        return try {
+            val assignedCompanyId = profileStore.registerCompanyAdmin(
+                fullName = fullName,
+                mobileNumber = mobileNumber,
+                emailId = emailId,
+                dateOfBirth = dateOfBirth,
+                loginId = loginId,
+                rawPassword = rawPassword,
+                companyName = companyName,
+                companyId = companyId
+            )
+            Result.success(assignedCompanyId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAdminPersonalProfile(
+        fullName: String,
+        mobileNumber: String,
+        emailId: String,
+        dateOfBirth: String,
+        loginId: String,
+        newRawPassword: String = ""
+    ): Result<Unit> {
+        return try {
+            profileStore.updateAdminPersonalProfile(
+                fullName = fullName,
+                mobileNumber = mobileNumber,
+                emailId = emailId,
+                dateOfBirth = dateOfBirth,
+                loginId = loginId,
+                newRawPassword = newRawPassword
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCompanyProfile(info: CompanyProfileInfo): Result<Unit> {
+        return try {
+            profileStore.updateCompanyProfile(info)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getDecryptedOwnerPassword(): String =
+        profileStore.getDecryptedOwnerPassword()
+
+    suspend fun verifyCurrentOwnerPassword(rawPassword: String): Boolean =
+        profileStore.verifyCurrentOwnerPassword(rawPassword)
+
+    suspend fun resetOwnerPassword(newRawPassword: String): Result<Boolean> {
+        return try {
+            Result.success(profileStore.resetOwnerPassword(newRawPassword))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun setupOwnerCredentials(
         fullName: String,
         loginId: String,
         rawPassword: String
     ): Result<Unit> {
         return try {
+            require(fullName.trim().isNotEmpty()) { "Full Name is required" }
             require(loginId.trim().isNotEmpty()) { "Login ID is required" }
             require(rawPassword.trim().length >= 4) { "Password must be at least 4 characters" }
             profileStore.setupOwnerCredentials(fullName, loginId, rawPassword)
@@ -80,16 +162,23 @@ class TargetSheetRepository(
         }
     }
 
-    suspend fun ensureDefaultOwnerCredentials() {
-        profileStore.ensureDefaultOwnerCredentials()
-    }
-
     suspend fun verifyOwnerLogin(loginId: String, rawPassword: String): Boolean =
         profileStore.verifyOwnerLogin(loginId, rawPassword)
 
     suspend fun logout(): Result<Unit> {
         return try {
             profileStore.logout()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun wipeAllRegistrationAndPrefs(): Result<Unit> {
+        return try {
+            profileStore.wipeAllRegistrationAndPrefs()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -120,6 +209,10 @@ class TargetSheetRepository(
         }
     }
 
+    suspend fun updateCompanyId(companyId: String) {
+        runCatching { profileStore.updateCompanyId(companyId) }
+    }
+
     suspend fun getOwnerVaultMetadata(): UserProfileStore.OwnerVaultMetadata =
         profileStore.getOwnerVaultMetadata()
 
@@ -130,7 +223,13 @@ class TargetSheetRepository(
         role: String,
         autoBackupEnabled: Boolean,
         signInImmediately: Boolean = false,
-        remoteUpdatedAtMillis: Long = System.currentTimeMillis()
+        remoteUpdatedAtMillis: Long = System.currentTimeMillis(),
+        companyId: String = "",
+        ownerMobile: String = "",
+        ownerEmail: String = "",
+        ownerDob: String = "",
+        sealedPassword: String = "",
+        companyProfile: CompanyProfileInfo? = null
     ) {
         profileStore.restoreOwnerVaultFromCloud(
             fullName = fullName,
@@ -139,7 +238,13 @@ class TargetSheetRepository(
             role = role,
             autoBackupEnabled = autoBackupEnabled,
             signInImmediately = signInImmediately,
-            remoteUpdatedAtMillis = remoteUpdatedAtMillis
+            remoteUpdatedAtMillis = remoteUpdatedAtMillis,
+            companyId = companyId,
+            ownerMobile = ownerMobile,
+            ownerEmail = ownerEmail,
+            ownerDob = ownerDob,
+            sealedPassword = sealedPassword,
+            companyProfile = companyProfile
         )
     }
 
@@ -161,8 +266,23 @@ class TargetSheetRepository(
             require(sheet.months.size == 12) { "Target sheet must contain 12 months" }
 
             val now = System.currentTimeMillis()
-            val resolvedId = sheet.id.ifBlank { UUID.randomUUID().toString() }
-            val existing = if (sheet.id.isNotBlank()) dao.getById(resolvedId) else null
+            val cleanUserId = sheet.userId.trim()
+            val cleanYear = sheet.yearLabel.trim()
+            val matchedExisting = if (sheet.id.isBlank() && cleanUserId.isNotBlank()) {
+                dao.getAllSnapshot().firstOrNull {
+                    it.userId == cleanUserId && it.yearLabel.equals(cleanYear, ignoreCase = true)
+                }
+            } else {
+                null
+            }
+            val resolvedId = sheet.id.ifBlank {
+                matchedExisting?.id ?: if (cleanUserId.isNotBlank()) {
+                    FormsRepository.defaultTargetSheetId(cleanUserId, cleanYear)
+                } else {
+                    UUID.randomUUID().toString()
+                }
+            }
+            val existing = matchedExisting ?: dao.getById(resolvedId)
             val createdAt = existing?.createdAtMillis ?: sheet.createdAtMillis.takeIf { it > 0L } ?: now
             val resolvedOwnerUid = existing?.ownerUid?.takeIf { it.isNotBlank() }
                 ?: sheet.ownerUid.ifBlank { ownerUid }

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -89,7 +90,8 @@ fun NotificationsScreen(
     onBack: () -> Unit,
     onMarkRead: (String) -> Unit,
     onMarkAllRead: () -> Unit,
-    onClearAll: () -> Unit
+    onClearAll: () -> Unit,
+    onOpenTask: (AppNotificationRecord) -> Unit = {}
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -117,6 +119,8 @@ fun NotificationsScreen(
 
     val unreadCount = notifications.count { !it.isRead }
 
+    BackHandler(onBack = onBack)
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -138,13 +142,16 @@ fun NotificationsScreen(
             }
         },
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
+            ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(horizontal = 6.dp),
+                            .height(58.dp)
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -307,7 +314,13 @@ fun NotificationsScreen(
                         items(items = notifications, key = { it.id }) { item ->
                             NotificationCardItem(
                                 notification = item,
-                                onClick = { onMarkRead(item.id) }
+                                onClick = {
+                                    if (item.id.startsWith("task_")) {
+                                        onOpenTask(item)
+                                    } else {
+                                        onMarkRead(item.id)
+                                    }
+                                }
                             )
                         }
                     }
@@ -427,87 +440,69 @@ private fun NotificationCardItem(
     onClick: () -> Unit
 ) {
     val isUnread = !notification.isRead
+    val isTask = notification.id.startsWith("task_")
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("notification_card_${notification.id}"),
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         color = if (isUnread) BrandCrimson.copy(alpha = 0.04f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
-            width = if (isUnread) 1.3.dp else 1.dp,
-            color = if (isUnread) BrandCrimson.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
+            width = 1.dp,
+            color = if (isUnread) BrandCrimson.copy(alpha = 0.28f) else MaterialTheme.colorScheme.outlineVariant
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    color = TargetBlue.copy(alpha = 0.10f),
-                    shape = RoundedCornerShape(6.dp)
-                ) {
-                    Text(
-                        text = notification.moduleName.ifBlank { "Update" },
-                        color = TargetBlue,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                if (isUnread) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (isTask) Color(0xFFD97706) else BrandCrimson)
                     )
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = NotificationHelper.formatTimestamp(notification.createdAtMillis),
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium
-                    )
-                    if (isUnread) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(BrandCrimson)
-                        )
-                    }
-                }
+                Text(
+                    text = notification.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 14.5.sp,
+                    fontWeight = if (isUnread) FontWeight.ExtraBold else FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = NotificationHelper.formatTimestamp(notification.createdAtMillis),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
             }
-
-            Text(
-                text = notification.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (isUnread) FontWeight.ExtraBold else FontWeight.Bold,
-                color = if (isUnread) BrandCrimsonDark else MaterialTheme.colorScheme.onSurface
-            )
 
             Text(
                 text = notification.message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
             )
 
-            val metaParts = buildList {
-                if (notification.actorName.isNotBlank()) add("By ${notification.actorName}")
-                when (notification.recipientScope) {
-                    "ALL" -> add("All Employees")
-                    "USER" -> if (notification.targetOfficerName.isNotBlank()) add("To ${notification.targetOfficerName}")
-                    "ADMIN" -> add("Admin Alert")
-                }
+            val footerParts = buildList {
+                if (isTask) add("Pending Action")
+                if (notification.moduleName.isNotBlank()) add(notification.moduleName)
+                if (notification.actorName.isNotBlank()) add(notification.actorName)
             }
-            if (metaParts.isNotEmpty()) {
+            if (footerParts.isNotEmpty()) {
                 Text(
-                    text = metaParts.joinToString(" • "),
+                    text = footerParts.joinToString(" • "),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Medium

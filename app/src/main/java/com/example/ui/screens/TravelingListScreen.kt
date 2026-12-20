@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -70,6 +71,7 @@ import com.example.data.TravelingSheetRecord
 import com.example.data.UserProfile
 import com.example.ui.components.BlackwormBottomBar
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.LocalCompanyProfile
 import com.example.ui.model.BottomNavTab
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.LogoutRed
@@ -93,9 +95,12 @@ fun TravelingListScreen(
 ) {
     val context = LocalContext.current
     val companyLogoPath = LocalCompanyLogoPath.current
+    val companyProfile = LocalCompanyProfile.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var pendingDelete by remember { mutableStateOf<TravelingSheetRecord?>(null) }
+
+    BackHandler(onBack = onBack)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -103,12 +108,15 @@ fun TravelingListScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
+            ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(58.dp)
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -207,9 +215,10 @@ fun TravelingListScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .widthIn(max = 460.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 2.dp
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -278,7 +287,8 @@ fun TravelingListScreen(
                                                 TravelingSheetPdfGenerator.generateAndSharePdf(
                                                     context = context,
                                                     record = sheet,
-                                                    logoPath = companyLogoPath
+                                                    logoPath = companyLogoPath,
+                                                    companyProfile = companyProfile
                                                 )
                                             } catch (e: Exception) {
                                                 snackbarHostState.showSnackbar(
@@ -355,7 +365,8 @@ private fun TravelingSummaryCard(
         onClick = onOpen,
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.5.dp
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -417,26 +428,30 @@ private fun TravelingSummaryCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Text(
-                    text = "Total KM: ${record.totalKm} KM",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = TargetBlue
-                )
-                Text(
-                    text = "Total Expense: ${TravelingSheetPdfGenerator.formatMoney(record.totalExpensesAmount)}",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = BrandCrimson
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Total KM: ${record.totalKm} KM",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TargetBlue
+                    )
+                    Text(
+                        text = "Total Expense: ${TravelingSheetPdfGenerator.formatMoney(record.totalExpensesAmount)}",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = BrandCrimson
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

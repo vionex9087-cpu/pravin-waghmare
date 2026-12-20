@@ -4,9 +4,12 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import com.example.data.CompanyProfileInfo
+import com.example.data.FormDropdownCatalogs
 import com.example.data.UserFormRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,7 +25,8 @@ object UserFormPdfGenerator {
         context: Context,
         record: UserFormRecord,
         logoPath: String = "",
-        includeCredentials: Boolean = true
+        includeCredentials: Boolean = true,
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "user_forms").apply { mkdirs() }
         val safeName = record.fullName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "Profile_Form" }
@@ -45,22 +49,22 @@ object UserFormPdfGenerator {
         }
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0B0F17")
-            textSize = 8.6f
+            textSize = 9.0f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#090D16")
-            textSize = 9.2f
+            textSize = 9.8f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val accentValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#C62828")
-            textSize = 9.2f
+            textSize = 9.8f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val greenValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#059669")
-            textSize = 9.2f
+            textSize = 9.8f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val bannerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -77,30 +81,50 @@ object UserFormPdfGenerator {
 
         // Header center
         val centerX = 308f
+        val headerLeft = 128f
+        val headerWidth = (PAGE_WIDTH - margin - 82f) - headerLeft
         val headerTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#C62828")
             textSize = 16.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("BLACKWORM AGRITECH PVT LTD", centerX, y + 18f, headerTitle)
+        PdfExportHelper.drawFittedTextInBox(
+            canvas = canvas,
+            text = companyProfile.displayCompanyName,
+            left = headerLeft,
+            top = y + 2f,
+            width = headerWidth,
+            height = 20f,
+            basePaint = headerTitle,
+            horizontalPadding = 2f,
+            minTextSize = 9.5f,
+            centered = true
+        )
         val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
             textSize = 7.6f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("CIN : U01409PN2022PTC217246, GST No. 27AALCB3069J1ZC", centerX, y + 30f, subPaint)
-        canvas.drawText("Address - Gat No 17 Vijaynagar (Mhaisal), Tal - Miraj, Dist - Sangli. 416409.", centerX, y + 40f, subPaint)
-        canvas.drawText("+91 7798716201      •      blackwormagritechpvtltd@gmail.com", centerX, y + 51f, subPaint)
+        val infoLines = listOfNotNull(
+            companyProfile.cinGstDisplayLine.takeIf { it.isNotBlank() },
+            companyProfile.displayAddress.takeIf { it.isNotBlank() }?.let { "Address - $it" },
+            companyProfile.contactDisplayLine.takeIf { it.isNotBlank() }
+        )
+        var subY = y + 30f
+        infoLines.forEach { line ->
+            canvas.drawText(line, centerX, subY, subPaint)
+            subY += 10.5f
+        }
 
         // Photo Box top-right
         val photoLeft = PAGE_WIDTH - margin - 76f
         val photoTop = y - 2f
         val photoRect = Rect(photoLeft.toInt(), photoTop.toInt(), (photoLeft + 76f).toInt(), (photoTop + 76f).toInt())
         canvas.drawRect(photoRect, borderPaint)
-        val bmp = PhotoStorageHelper.decodeScaledBitmap(record.photoPath, 256)
-        if (bmp != null) {
-            canvas.drawBitmap(bmp, null, photoRect, null)
+        val bmp = PhotoStorageHelper.decodeScaledBitmap(record.photoPath, 512)
+        if (bmp != null && bmp.width > 0 && bmp.height > 0) {
+            PdfExportHelper.drawCenterCroppedBitmap(canvas, bmp, photoRect, padding = 1.5f)
         } else {
             val pTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#475569")
@@ -145,11 +169,14 @@ object UserFormPdfGenerator {
             l2: String, v2: String,
             v1Paint: Paint = valuePaint,
             v2Paint: Paint = valuePaint,
-            rowH: Float = 26f
+            rowH: Float = 26f,
+            c1Ratio: Float = 0.22f,
+            c2Ratio: Float = 0.28f,
+            c3Ratio: Float = 0.22f
         ) {
-            val c1 = contentW * 0.22f
-            val c2 = contentW * 0.28f
-            val c3 = contentW * 0.22f
+            val c1 = contentW * c1Ratio
+            val c2 = contentW * c2Ratio
+            val c3 = contentW * c3Ratio
             val c4 = contentW - (c1 + c2 + c3)
             val x1 = margin + c1
             val x2 = x1 + c2
@@ -171,34 +198,36 @@ object UserFormPdfGenerator {
         drawBanner("PROFILE FORM")
         val codeText = record.empCode.ifBlank { record.autoCodeLabel }
         drawSplitRow("USER / EMP CODE NO -", "$codeText (${record.autoCodeLabel})", "JOINING DATE -", record.joiningDate, v1Paint = accentValuePaint)
-        drawFullRow("FULL NAME -", record.fullName)
+        drawSplitRow("FULL NAME -", record.fullName, "DATE OF BIRTH -", record.dateOfBirth)
         drawSplitRow("DESIGNATION -", record.designation, "CENTER (HQ) -", record.centerHq)
-        drawFullRow("SYSTEM ROLE -", record.systemRole)
         drawSplitRow("MOBILE NO -", record.mobileNo, "ALT / WHATSAPP -", record.altWhatsapp)
-        drawFullRow("EMAIL ID -", record.emailId)
-        drawSplitRow("STATE -", record.state, "DISTRICT -", record.district, rowH = 28f)
+        drawSplitRow("EMAIL ID -", record.emailId, "AADHAAR NO -", record.aadhaarNo)
+        drawSplitRow("PIN CODE -", record.pinCode, "PAN CARD NO -", record.panCardNo, rowH = 24f)
+        drawSplitRow("STATE -", FormDropdownCatalogs.toEnglishState(record.state), "DISTRICT -", record.district, rowH = 28f)
         drawSplitRow("TEHSIL -", record.talukaTehsil, "VILLAGE -", record.villageCity)
-        drawFullRow("PIN CODE -", record.pinCode, rowH = 24f)
         drawFullRow("FULL ADDRESS -", record.fullAddress, rowH = 30f)
-        drawSplitRow("DATE OF BIRTH -", record.dateOfBirth, "AADHAAR NO -", record.aadhaarNo)
-        drawFullRow("PAN CARD NO -", record.panCardNo, rowH = 24f)
 
         drawBanner("BANKING & SECURITY CHEQUE DETAILS")
         drawFullRow("BANK NAME -", record.bankName)
         drawFullRow("BANK ADDRESS -", record.bankAddress, rowH = 28f)
         drawSplitRow("ACCOUNT NO -", record.accountNo, "IFSC CODE -", record.ifscCode)
         drawSplitRow(
-            "SECURITY CHEQUE -",
-            record.securityCheque,
-            "CHEQUE NO -",
-            DealerFormPdfGenerator.formatChequeForDisplay(record.chequeNo),
-            rowH = 28f
+            l1 = "SECURITY CHEQUE -",
+            v1 = record.securityCheque,
+            l2 = "CHEQUE NO -",
+            v2 = DealerFormPdfGenerator.formatChequeForDisplay(record.chequeNo),
+            rowH = 26f
         )
 
         if (includeCredentials) {
             drawBanner("LOGIN & ACCESS CREDENTIALS")
+            val unsealedPdfPassword = if (record.password.isNotBlank()) {
+                PasswordSecurity.unsealAdminViewPassword(record.password).ifBlank { record.password }
+            } else {
+                ""
+            }
             val pdfPasswordDisplay = when {
-                record.password.isNotBlank() -> record.password
+                unsealedPdfPassword.isNotBlank() -> unsealedPdfPassword
                 record.passwordHash.isNotBlank() -> "******** (Protected)"
                 else -> "Not Set"
             }
@@ -216,9 +245,10 @@ object UserFormPdfGenerator {
         context: Context,
         record: UserFormRecord,
         logoPath: String = "",
-        includeCredentials: Boolean = true
+        includeCredentials: Boolean = true,
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
     ): Pair<Uri, String> {
-        val file = generatePdfFile(context, record, logoPath, includeCredentials)
+        val file = generatePdfFile(context, record, logoPath, includeCredentials, companyProfile)
         val safeName = record.fullName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "Profile_Form" }
         return PdfExportHelper.savePdfToDownloads(context, file, "Profile_${safeName}.pdf")
     }
@@ -227,9 +257,10 @@ object UserFormPdfGenerator {
         context: Context,
         record: UserFormRecord,
         logoPath: String = "",
-        includeCredentials: Boolean = true
+        includeCredentials: Boolean = true,
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
     ) {
-        val file = generatePdfFile(context, record, logoPath, includeCredentials)
+        val file = generatePdfFile(context, record, logoPath, includeCredentials, companyProfile)
         PdfExportHelper.sharePdfFile(
             context = context,
             pdfFile = file,

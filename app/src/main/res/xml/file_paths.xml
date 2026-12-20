@@ -4,4 +4,6 @@
     <cache-path name="user_forms" path="user_forms/" />
     <cache-path name="dealer_forms" path="dealer_forms/" />
     <cache-path name="traveling_sheets" path="traveling_sheets/" />
+    <cache-path name="camera_photos" path="camera_photos/" />
+    <cache-path name="order_sheets" path="order_sheets/" />
 </paths>

@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import com.example.data.CompanyProfileInfo
 import com.example.data.QuarterSummary
 import com.example.data.TargetSheet
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +26,8 @@ object TargetSheetPdfGenerator {
     suspend fun generatePdfFile(
         context: Context,
         sheet: TargetSheet,
-        logoPath: String = ""
+        logoPath: String = "",
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
     ): File = withContext(Dispatchers.IO) {
         val pdfDir = File(context.cacheDir, "target_sheets").apply { mkdirs() }
         val safeOfficer = sheet.officerName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "Officer" }
@@ -93,15 +95,35 @@ object TargetSheetPdfGenerator {
             textAlign = Paint.Align.CENTER
         }
         val infoCenterX = 362f
-        canvas.drawText("BLACKWORM AGRITECH PVT LTD", infoCenterX, y + 14f, titlePaint)
+        val infoLeft = 160f
+        val infoWidth = PAGE_WIDTH - margin - infoLeft
+        PdfExportHelper.drawFittedTextInBox(
+            canvas = canvas,
+            text = companyProfile.displayCompanyName,
+            left = infoLeft,
+            top = y,
+            width = infoWidth,
+            height = 18f,
+            basePaint = titlePaint,
+            horizontalPadding = 4f,
+            minTextSize = 9.5f,
+            centered = true
+        )
         val subInfoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
             textSize = 7.6f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("CIN: U01409PN2022PTC217246   •   GST No.: 27AALCB3069J1ZC", infoCenterX, y + 26f, subInfoPaint)
-        canvas.drawText("Address: Gat No. 17, Vijaynagar (Mhaisal), Tal. Miraj, Dist. Sangli – 416409", infoCenterX, y + 36f, subInfoPaint)
-        canvas.drawText("+91 7798716201      •      blackwormagritechpvtltd@gmail.com", infoCenterX, y + 46f, subInfoPaint)
+        val infoLines = listOfNotNull(
+            companyProfile.cinGstDisplayLine.takeIf { it.isNotBlank() },
+            companyProfile.displayAddress.takeIf { it.isNotBlank() }?.let { "Address: $it" },
+            companyProfile.contactDisplayLine.takeIf { it.isNotBlank() }
+        )
+        var subY = y + 26f
+        infoLines.forEach { line ->
+            canvas.drawText(line, infoCenterX, subY, subInfoPaint)
+            subY += 10f
+        }
 
         y += 58f
         canvas.drawLine(margin, y, PAGE_WIDTH - margin, y, redPaint.apply { strokeWidth = 1.4f })
@@ -357,16 +379,22 @@ object TargetSheetPdfGenerator {
     suspend fun downloadPdf(
         context: Context,
         sheet: TargetSheet,
-        logoPath: String = ""
+        logoPath: String = "",
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
     ): Pair<Uri, String> {
-        val file = generatePdfFile(context, sheet, logoPath)
+        val file = generatePdfFile(context, sheet, logoPath, companyProfile)
         val safeOfficer = sheet.officerName.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "Officer" }
         val safeYear = sheet.yearLabel.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         return PdfExportHelper.savePdfToDownloads(context, file, "Target_Sheet_${safeOfficer}_$safeYear.pdf")
     }
 
-    suspend fun generateAndSharePdf(context: Context, sheet: TargetSheet, logoPath: String = "") {
-        val file = generatePdfFile(context, sheet, logoPath)
+    suspend fun generateAndSharePdf(
+        context: Context,
+        sheet: TargetSheet,
+        logoPath: String = "",
+        companyProfile: CompanyProfileInfo = CompanyProfileInfo()
+    ) {
+        val file = generatePdfFile(context, sheet, logoPath, companyProfile)
         PdfExportHelper.sharePdfFile(
             context = context,
             pdfFile = file,

@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -36,12 +40,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,9 +58,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +72,7 @@ import com.example.R
 import com.example.data.DealerFormRecord
 import com.example.data.UserFormRecord
 import com.example.data.UserProfile
+import com.example.ui.components.AutoFitSingleLineText
 import com.example.ui.components.BlackwormBottomBar
 import com.example.ui.model.BottomNavTab
 import com.example.ui.theme.BrandCrimson
@@ -103,18 +108,23 @@ fun DealerListScreen(
 
     val effectiveAllowedModules = if (userProfile.isAdmin) null else userProfile.allowedModuleIds
 
+    BackHandler(onBack = onBack)
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
+            ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(horizontal = 6.dp),
+                            .height(58.dp)
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -135,19 +145,34 @@ fun DealerListScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        Button(
+                            onClick = onCreateDealer,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrandCrimson,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("create_dealer_form_fab")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Add Form",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
-            }
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = onCreateDealer,
-                containerColor = BrandCrimson,
-                contentColor = Color.White,
-                modifier = Modifier.testTag("create_dealer_form_fab")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.df_new_form))
             }
         },
         bottomBar = {
@@ -161,7 +186,8 @@ fun DealerListScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .imePadding(),
             contentAlignment = Alignment.TopCenter
         ) {
             when (dealersState) {
@@ -199,9 +225,10 @@ fun DealerListScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .widthIn(max = 460.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 2.dp
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -348,22 +375,62 @@ fun DealerListScreen(
                                 .widthIn(max = 720.dp)
                         ) {
                             Surface(color = MaterialTheme.colorScheme.surface) {
-                                Column(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    OutlinedTextField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        placeholder = {
-                                            Text("Search dealer, state, district, tehsil, village...")
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Outlined.Search, contentDescription = null)
-                                        },
-                                        trailingIcon = {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Search,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Box(
+                                                modifier = Modifier.weight(1f),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                if (searchQuery.isEmpty()) {
+                                                    Text(
+                                                        text = "Search dealer, village...",
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        fontSize = 12.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                BasicTextField(
+                                                    value = searchQuery,
+                                                    onValueChange = { searchQuery = it },
+                                                    singleLine = true,
+                                                    textStyle = TextStyle(
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium
+                                                    ),
+                                                    cursorBrush = SolidColor(BrandCrimson),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("df_search_input")
+                                                )
+                                            }
                                             if (searchQuery.isNotEmpty()) {
                                                 IconButton(
                                                     onClick = { searchQuery = "" },
@@ -371,7 +438,8 @@ fun DealerListScreen(
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Outlined.Close,
-                                                        contentDescription = "Clear search"
+                                                        contentDescription = "Clear search",
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             } else {
@@ -382,57 +450,50 @@ fun DealerListScreen(
                                                     Icon(
                                                         imageVector = Icons.Outlined.Search,
                                                         contentDescription = "Search",
-                                                        tint = BrandCrimson
+                                                        tint = BrandCrimson,
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }
-                                        },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("df_search_input")
-                                    )
+                                        }
+                                    }
 
                                     if (userProfile.isAdmin) {
-                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                        Box {
                                             Surface(
                                                 onClick = { showOfficerDropdown = true },
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = RoundedCornerShape(12.dp),
                                                 color = BrandCrimson.copy(alpha = 0.06f),
-                                                border = BorderStroke(1.dp, BrandCrimson.copy(alpha = 0.25f)),
+                                                border = BorderStroke(1.dp, BrandCrimson.copy(alpha = 0.28f)),
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
+                                                    .widthIn(min = 104.dp, max = 144.dp)
                                                     .heightIn(min = 48.dp)
                                                     .testTag("df_user_filter_dropdown")
                                             ) {
                                                 Row(
                                                     modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                        .padding(horizontal = 8.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        modifier = Modifier.weight(1f)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.Person,
-                                                            contentDescription = null,
-                                                            tint = BrandCrimsonDark,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(8.dp))
-                                                        Text(
-                                                            text = "${activeFilterOption.displayName} (${activeFilterOption.count})",
-                                                            color = BrandCrimsonDark,
-                                                            fontSize = 13.5.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Person,
+                                                        contentDescription = null,
+                                                        tint = BrandCrimsonDark,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (activeFilterOption.key == FILTER_ALL_USERS) {
+                                                            "All Users (${activeFilterOption.count})"
+                                                        } else {
+                                                            "${activeFilterOption.displayName.substringBefore(" ")} (${activeFilterOption.count})"
+                                                        },
+                                                        color = BrandCrimsonDark,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                     Icon(
                                                         imageVector = if (showOfficerDropdown) {
                                                             Icons.Rounded.KeyboardArrowUp
@@ -441,7 +502,7 @@ fun DealerListScreen(
                                                         },
                                                         contentDescription = "Select user filter",
                                                         tint = BrandCrimsonDark,
-                                                        modifier = Modifier.size(20.dp)
+                                                        modifier = Modifier.size(17.dp)
                                                     )
                                                 }
                                             }
@@ -449,7 +510,9 @@ fun DealerListScreen(
                                             DropdownMenu(
                                                 expanded = showOfficerDropdown,
                                                 onDismissRequest = { showOfficerDropdown = false },
-                                                modifier = Modifier.widthIn(min = 240.dp, max = 360.dp)
+                                                modifier = Modifier
+                                                    .widthIn(min = 240.dp, max = 360.dp)
+                                                    .heightIn(max = 340.dp)
                                             ) {
                                                 officerFilterOptions.forEach { option ->
                                                     val isSelected = option.key == activeFilterOption.key
@@ -528,16 +591,20 @@ fun DealerListScreen(
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(0.dp)
                                 ) {
                                     items(items = filteredDealers, key = { it.id }) { dealer ->
                                         DealerSimpleListItem(
                                             record = dealer,
                                             onClick = { onOpenDealer(dealer) }
                                         )
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant,
+                                            thickness = 0.8.dp
+                                        )
                                     }
-                                    item { Spacer(modifier = Modifier.height(76.dp)) }
+                                    item { Spacer(modifier = Modifier.height(16.dp)) }
                                 }
                             }
                         }
@@ -556,83 +623,54 @@ private fun DealerSimpleListItem(
     val dealerName = record.firmName.ifBlank {
         record.proprietorName.ifBlank { "Unnamed Dealer" }
     }
-    val dealerCode = record.dealerCode.trim().ifBlank { "100" }
-    val locationText = listOfNotNull(
-        record.state.trim().takeIf { it.isNotEmpty() },
-        record.district.trim().takeIf { it.isNotEmpty() },
-        record.taluka.trim().takeIf { it.isNotEmpty() },
+    val codeLabel = record.dealerCode.trim().ifBlank { "--" }
+    val addressLine = listOfNotNull(
         record.village.trim().takeIf { it.isNotEmpty() },
-        record.pinCode.trim().takeIf { it.isNotEmpty() }
-    ).joinToString(", ").ifEmpty { "State / District / Tehsil / Village / Pin Code not set" }
-    val officerName = record.officerName.trim()
-    val subtitleText = if (officerName.isNotEmpty()) {
-        "$locationText ($officerName)"
-    } else {
-        locationText
-    }
+        record.taluka.trim().takeIf { it.isNotEmpty() },
+        record.district.trim().takeIf { it.isNotEmpty() }
+    ).joinToString(", ").ifEmpty { "Address not set" }
+    val officerName = record.officerName.trim().ifBlank { record.updatedByName.trim() }
 
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp)
             .testTag("dealer_form_card_${record.id}"),
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        Text(
+            text = codeLabel,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = DealerRose,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = dealerName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2
-                )
-                Text(
-                    text = subtitleText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2
-                )
-            }
+                .widthIn(min = 42.dp)
+                .padding(end = 10.dp)
+        )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    color = BrandCrimson.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, BrandCrimson.copy(alpha = 0.22f))
-                ) {
-                    Text(
-                        text = "#$dealerCode",
-                        color = BrandCrimsonDark,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            AutoFitSingleLineText(
+                text = dealerName,
+                maxFontSize = 14.sp,
+                minFontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth()
+            )
+            AutoFitSingleLineText(
+                text = if (officerName.isNotEmpty()) "$addressLine • $officerName" else addressLine,
+                maxFontSize = 7.5.sp,
+                minFontSize = 5.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

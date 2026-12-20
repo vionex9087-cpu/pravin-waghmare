@@ -399,3 +399,75 @@ val Icons.Outlined.FileUpload: ImageVector
             }
         ).also { _OutlinedFileUpload = it }
     }
+
+private var _OutlinedDocumentScanner: ImageVector? = null
+val Icons.Outlined.DocumentScanner: ImageVector
+    get() {
+        _OutlinedDocumentScanner?.let { return it }
+        return buildMaterialIcon("Outlined.DocumentScanner",
+            {
+                moveTo(7.0f, 3.0f)
+                horizontalLineTo(4.0f)
+                verticalLineToRelative(3.0f)
+                horizontalLineTo(2.0f)
+                verticalLineTo(1.0f)
+                horizontalLineToRelative(5.0f)
+                verticalLineTo(3.0f)
+                close()
+                moveTo(22.0f, 6.0f)
+                verticalLineTo(1.0f)
+                horizontalLineToRelative(-5.0f)
+                verticalLineToRelative(2.0f)
+                horizontalLineToRelative(3.0f)
+                verticalLineToRelative(3.0f)
+                horizontalLineTo(22.0f)
+                close()
+                moveTo(7.0f, 21.0f)
+                horizontalLineTo(4.0f)
+                verticalLineToRelative(-3.0f)
+                horizontalLineTo(2.0f)
+                verticalLineToRelative(5.0f)
+                horizontalLineToRelative(5.0f)
+                verticalLineTo(21.0f)
+                close()
+                moveTo(20.0f, 18.0f)
+                verticalLineToRelative(3.0f)
+                horizontalLineToRelative(-3.0f)
+                verticalLineToRelative(2.0f)
+                horizontalLineToRelative(5.0f)
+                verticalLineToRelative(-5.0f)
+                horizontalLineTo(20.0f)
+                close()
+                moveTo(17.0f, 6.0f)
+                horizontalLineTo(7.0f)
+                curveTo(5.9f, 6.0f, 5.0f, 6.9f, 5.0f, 8.0f)
+                verticalLineToRelative(8.0f)
+                curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                horizontalLineToRelative(10.0f)
+                curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                verticalLineTo(8.0f)
+                curveTo(19.0f, 6.9f, 18.1f, 6.0f, 17.0f, 6.0f)
+                close()
+                moveTo(17.0f, 16.0f)
+                horizontalLineTo(7.0f)
+                verticalLineTo(8.0f)
+                horizontalLineToRelative(10.0f)
+                verticalLineTo(16.0f)
+                close()
+            },
+            {
+                moveTo(9.0f, 10.0f)
+                horizontalLineToRelative(6.0f)
+                verticalLineToRelative(1.5f)
+                horizontalLineToRelative(-6.0f)
+                close()
+            },
+            {
+                moveTo(9.0f, 13.0f)
+                horizontalLineToRelative(6.0f)
+                verticalLineToRelative(1.5f)
+                horizontalLineToRelative(-6.0f)
+                close()
+            }
+        ).also { _OutlinedDocumentScanner = it }
+    }

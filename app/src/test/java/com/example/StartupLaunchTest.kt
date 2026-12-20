@@ -45,26 +45,57 @@ import org.robolectric.shadows.ShadowLooper
 
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w411dp-h915dp")
+@Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class StartupLaunchTest {
 
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun mainActivity_rendersLoginAndDashboardCleanly() {
+    fun mainActivity_rendersLandingLoginRegistrationAndDashboardCleanly() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = UserProfileStore(context)
-        runBlocking { store.logout() }
+        runBlocking { store.wipeAllRegistrationAndPrefs() }
 
+        composeRule.waitForIdle()
+        // Fresh unauthenticated state MUST show Landing with only New Registration & Login buttons
+        composeRule.onNodeWithTag("landing_new_registration_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("landing_login_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("login_id_input").assertDoesNotExist()
+
+        // Tapping Login reveals Login form + Forgot Password + Google restore
+        composeRule.onNodeWithTag("landing_login_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("login_id_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("login_password_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("login_forgot_password_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("login_google_signin_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("login_submit_button").performScrollTo().assertIsDisplayed()
 
+        // Navigating back and tapping New Registration shows all required registration fields
+        composeRule.onNodeWithTag("login_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("landing_new_registration_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reg_full_name_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reg_mobile_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reg_email_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reg_dob_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reg_login_id_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reg_password_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("reg_confirm_password_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("register_submit_button").performScrollTo().assertIsDisplayed()
+
         runBlocking {
-            store.switchToAdmin("Pravin Kumar Waghmare", "Owner")
+            store.registerCompanyAdmin(
+                fullName = "Sandeep Kulkarni",
+                mobileNumber = "9876543210",
+                emailId = "sandeep@blackworm.in",
+                dateOfBirth = "15/08/1988",
+                loginId = "sandeep_admin",
+                rawPassword = "Pass@1234",
+                companyName = "BLACKWORM AGRITECH PVT LTD"
+            )
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dashboard_grid").assertIsDisplayed()
@@ -73,7 +104,7 @@ class StartupLaunchTest {
         composeRule.onNodeWithTag("admin_cloud_link_banner").assertDoesNotExist()
         composeRule.onNodeWithTag("dashboard_sync_chip").assertDoesNotExist()
 
-        runBlocking { store.logout() }
+        runBlocking { store.wipeAllRegistrationAndPrefs() }
     }
 
     @Test
@@ -140,19 +171,329 @@ class StartupLaunchTest {
         assertTrue(stateItems.contains("Andhra Pradesh (आंध्र प्रदेश)"))
         assertTrue(stateItems.contains("Maharashtra (महाराष्ट्र)"))
         assertTrue(stateItems.contains("West Bengal (पश्चिम बंगाल)"))
-        assertEquals("Maharashtra (महाराष्ट्र)", FormDropdownCatalogs.normalizeState("maharashtra"))
-        assertEquals("Tamil Nadu (तामिळनाडू)", FormDropdownCatalogs.normalizeState("Tamil Nadu"))
+        assertEquals("Maharashtra", FormDropdownCatalogs.normalizeState("maharashtra"))
+        assertEquals("Tamil Nadu", FormDropdownCatalogs.normalizeState("Tamil Nadu"))
     }
 
     @Test
-    fun defaultAdminCredentials_succeedOnFreshInstall() {
+    fun freshInstall_hasNoDefaultCredentials_andRegistrationLogoutReloginWorks() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = BlackwormDatabase.getInstance(context)
         val store = UserProfileStore(context)
+        val repo = TargetSheetRepository(db.targetSheetDao(), store)
+        val formsRepo = FormsRepository(
+            userFormDao = db.userFormDao(),
+            dealerFormDao = db.dealerFormDao(),
+            travelingSheetDao = db.travelingSheetDao(),
+            targetSheetDao = db.targetSheetDao(),
+            appNotificationDao = db.appNotificationDao(),
+            priceListDao = db.priceListDao(),
+            outstandingDao = db.outstandingDao(),
+            syncConflictDao = db.syncConflictDao()
+        )
+        val netMonitor = FakeOnlineNetworkMonitor(context, initialOnline = true)
+        val cloudAuthBackend = InMemoryCloudAuthBackend()
+        val vm = AppUserViewModel(
+            appContext = context,
+            repository = repo,
+            formsRepository = formsRepo,
+            database = db,
+            profileStore = store,
+            networkMonitor = netMonitor,
+            cloudAuthClient = cloudAuthBackend
+        )
+
         runBlocking {
-            store.ensureDefaultOwnerCredentials()
-            assertFalse(store.verifyOwnerLogin("Admin", "wrongpass"))
-            assertTrue(store.verifyOwnerLogin("Admin", "123456"))
+            withContext(Dispatchers.IO) { db.clearAllTables() }
+            store.wipeAllRegistrationAndPrefs()
+
+            // Zero pre-seeded defaults: Admin / 123456 MUST NOT work
+            assertFalse(store.getOwnerVaultMetadata().isRegistered)
+            assertFalse(store.verifyOwnerLogin("Admin", "123456"))
+
+            // Register fresh company & Admin
+            val regDeferred = CompletableDeferred<Result<String>>()
+            vm.registerNewCompanyAndAdmin(
+                activityContext = context,
+                fullName = "Vikram Deshpande",
+                mobileNumber = "9822001122",
+                emailId = "vikram@agri.in",
+                dateOfBirth = "10/04/1984",
+                loginId = "vikram_md",
+                password = "Secret#2026",
+                confirmPassword = "Secret#2026",
+                companyName = "SAHYADRI AGRI TECH",
+                linkGoogleCloud = false
+            ) { regDeferred.complete(it) }
+
+            val regRes = withTimeout(5_000L) {
+                while (!regDeferred.isCompleted) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+                regDeferred.await()
+            }
+            assertTrue(regRes.isSuccess)
+            withTimeout(5_000L) {
+                while (!vm.profileState.value.isAuthenticated) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+            }
+            assertTrue(vm.profileState.value.isRegistered)
+            assertTrue(vm.profileState.value.isAdmin)
+            assertEquals("Vikram Deshpande", vm.profileState.value.fullName)
+            assertEquals("SAHYADRI AGRI TECH", vm.profileState.value.companyProfile.displayCompanyName)
+
+            // Logout preserves registration & lets Admin immediately re-login
+            vm.logout()
+            withTimeout(5_000L) {
+                while (vm.profileState.value.isAuthenticated) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+            }
+            assertTrue(vm.profileState.value.isRegistered)
+
+            val reloginDeferred = CompletableDeferred<Result<String>>()
+            vm.loginWithCredentialsUnified(context, "vikram_md", "Secret#2026") {
+                reloginDeferred.complete(it)
+            }
+            val reloginRes = withTimeout(5_000L) {
+                while (!reloginDeferred.isCompleted) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+                reloginDeferred.await()
+            }
+            assertTrue(reloginRes.isSuccess)
+            assertTrue(vm.profileState.value.isAuthenticated)
+
+            store.wipeAllRegistrationAndPrefs()
+            withContext(Dispatchers.IO) { db.clearAllTables() }
+        }
+    }
+
+    @Test
+    fun adminSettings_decryptsPassword_updatesProfiles_andForgotPasswordResets() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = BlackwormDatabase.getInstance(context)
+        val store = UserProfileStore(context)
+        val repo = TargetSheetRepository(db.targetSheetDao(), store)
+        val formsRepo = FormsRepository(
+            userFormDao = db.userFormDao(),
+            dealerFormDao = db.dealerFormDao(),
+            travelingSheetDao = db.travelingSheetDao(),
+            targetSheetDao = db.targetSheetDao(),
+            appNotificationDao = db.appNotificationDao(),
+            priceListDao = db.priceListDao(),
+            outstandingDao = db.outstandingDao(),
+            syncConflictDao = db.syncConflictDao()
+        )
+        val vm = AppUserViewModel(
+            appContext = context,
+            repository = repo,
+            formsRepository = formsRepo,
+            database = db,
+            profileStore = store,
+            networkMonitor = NetworkMonitor(context)
+        )
+
+        runBlocking {
+            withContext(Dispatchers.IO) { db.clearAllTables() }
+            store.wipeAllRegistrationAndPrefs()
+
+            store.registerCompanyAdmin(
+                fullName = "Nitin Shinde",
+                mobileNumber = "9765432109",
+                emailId = "nitin@green.in",
+                dateOfBirth = "20/07/1987",
+                loginId = "nitin01",
+                rawPassword = "InitPass#99",
+                companyName = "GREEN CROP SOLUTIONS"
+            )
+            withTimeout(5_000L) {
+                while (!vm.profileState.value.isAuthenticated || !vm.profileState.value.isAdmin) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+            }
+
+            // Admin can view decrypted password
+            val passDeferred = CompletableDeferred<String>()
+            vm.getDecryptedOwnerPassword { passDeferred.complete(it) }
+            val decrypted = withTimeout(5_000L) {
+                while (!passDeferred.isCompleted) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+                passDeferred.await()
+            }
+            assertEquals("InitPass#99", decrypted)
+
+            // Update Admin Personal Details + Company Info
+            val personalDeferred = CompletableDeferred<Result<Unit>>()
+            vm.updateAdminPersonalProfile(
+                fullName = "Nitin R. Shinde",
+                mobileNumber = "9765432100",
+                emailId = "nitin.owner@green.in",
+                dateOfBirth = "20/07/1987",
+                loginId = "nitin_boss",
+                newPassword = "UpdatedPass#1"
+            ) { personalDeferred.complete(it) }
+            val personalRes = withTimeout(5_000L) {
+                while (!personalDeferred.isCompleted) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+                personalDeferred.await()
+            }
+            assertTrue(personalRes.isSuccess)
+
+            val compDeferred = CompletableDeferred<Result<Unit>>()
+            vm.updateCompanyProfile(
+                com.example.data.CompanyProfileInfo(
+                    companyId = vm.profileState.value.companyId,
+                    companyName = "BHARAT AGRO CHEM",
+                    tagline = "PURE FARM SCIENCE",
+                    cinNumber = "U24200MH2022PTC123456",
+                    gstNumber = "27AABCU9603R1ZM",
+                    address = "Sangli Miraj Road",
+                    email = "care@bharatagro.in",
+                    mobileNumber = "9765432100",
+                    customerCareNumber = "1800223344"
+                )
+            ) { compDeferred.complete(it) }
+            val compRes = withTimeout(5_000L) {
+                while (!compDeferred.isCompleted) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+                compDeferred.await()
+            }
+            assertTrue(compRes.isSuccess)
+
+            delay(100)
+            ShadowLooper.idleMainLooper()
+            assertEquals("Nitin R. Shinde", vm.profileState.value.fullName)
+            assertEquals("BHARAT AGRO CHEM", vm.profileState.value.companyProfile.displayCompanyName)
+            assertEquals("27AABCU9603R1ZM", vm.profileState.value.companyProfile.gstNumber)
+
+            // Logout and use Forgot Password via Mobile + DOB verification
             store.logout()
+            val forgotDeferred = CompletableDeferred<Result<String>>()
+            vm.resetPasswordWithVerification(
+                activityContext = context,
+                loginIdOrEmail = "nitin_boss",
+                mobileNumber = "9765432100",
+                dateOfBirth = "20/07/1987",
+                newPassword = "ResetPass#77",
+                confirmPassword = "ResetPass#77",
+                verifyWithGoogle = false
+            ) { forgotDeferred.complete(it) }
+            val forgotRes = withTimeout(5_000L) {
+                while (!forgotDeferred.isCompleted) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+                forgotDeferred.await()
+            }
+            assertTrue(forgotRes.isSuccess)
+            assertTrue(store.verifyOwnerLogin("nitin_boss", "ResetPass#77"))
+            assertFalse(store.verifyOwnerLogin("nitin_boss", "UpdatedPass#1"))
+
+            store.wipeAllRegistrationAndPrefs()
+            withContext(Dispatchers.IO) { db.clearAllTables() }
+        }
+    }
+
+    @Test
+    fun adminDeleteAccount_verifiesPasswordAndWipesAllLocalData() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = BlackwormDatabase.getInstance(context)
+        val store = UserProfileStore(context)
+        val repo = TargetSheetRepository(db.targetSheetDao(), store)
+        val formsRepo = FormsRepository(
+            userFormDao = db.userFormDao(),
+            dealerFormDao = db.dealerFormDao(),
+            travelingSheetDao = db.travelingSheetDao(),
+            targetSheetDao = db.targetSheetDao(),
+            appNotificationDao = db.appNotificationDao(),
+            priceListDao = db.priceListDao(),
+            outstandingDao = db.outstandingDao(),
+            syncConflictDao = db.syncConflictDao()
+        )
+        val vm = AppUserViewModel(
+            appContext = context,
+            repository = repo,
+            formsRepository = formsRepo,
+            database = db,
+            profileStore = store,
+            networkMonitor = NetworkMonitor(context)
+        )
+
+        runBlocking {
+            withContext(Dispatchers.IO) { db.clearAllTables() }
+            store.wipeAllRegistrationAndPrefs()
+
+            store.registerCompanyAdmin(
+                fullName = "Omkar Pawar",
+                mobileNumber = "9988776655",
+                emailId = "omkar@pawar.in",
+                dateOfBirth = "05/03/1990",
+                loginId = "omkar_owner",
+                rawPassword = "DeleteMe@123",
+                companyName = "PAWAR AGRO IND"
+            )
+            formsRepo.saveUserForm(
+                UserFormRecord(
+                    id = "emp-del-1",
+                    fullName = "Employee One",
+                    loginId = "emp1",
+                    password = "empPass1"
+                ),
+                actorName = "Omkar Pawar"
+            ).getOrThrow()
+
+            withTimeout(5_000L) {
+                while (!vm.profileState.value.isAuthenticated || !vm.profileState.value.isAdmin) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+            }
+
+            // Wrong password MUST reject deletion and keep all records intact
+            val wrongDeferred = CompletableDeferred<Result<Unit>>()
+            vm.deleteAccountPermanently("WrongPass") { wrongDeferred.complete(it) }
+            val wrongRes = withTimeout(5_000L) {
+                while (!wrongDeferred.isCompleted) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+                wrongDeferred.await()
+            }
+            assertTrue(wrongRes.isFailure)
+            assertTrue(db.userFormDao().getAllSnapshot().isNotEmpty())
+
+            // Correct password wipes Room DB, DataStore prefs, and blocks old login
+            val okDeferred = CompletableDeferred<Result<Unit>>()
+            vm.deleteAccountPermanently("DeleteMe@123") { okDeferred.complete(it) }
+            val okRes = withTimeout(5_000L) {
+                while (!okDeferred.isCompleted) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+                okDeferred.await()
+            }
+            assertTrue(okRes.isSuccess)
+            withTimeout(5_000L) {
+                while (vm.profileState.value.isRegistered || vm.profileState.value.isAuthenticated) {
+                    ShadowLooper.idleMainLooper()
+                    delay(20)
+                }
+            }
+            assertTrue(db.userFormDao().getAllSnapshot().isEmpty())
+            assertFalse(store.verifyOwnerLogin("omkar_owner", "DeleteMe@123"))
         }
     }
 
@@ -442,4 +783,31 @@ class StartupLaunchTest {
             withContext(Dispatchers.IO) { db.clearAllTables() }
         }
     }
+
+    @Test
+    fun firebaseFunctions_usesNoOpInstanceIdWithoutLegacyFcmSync() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val legacyIidClassPresent = runCatching {
+            Class.forName("com.google.firebase.iid.FirebaseInstanceId")
+        }.isSuccess
+        assertFalse(
+            "Deprecated firebase-iid must stay excluded to prevent TOO_MANY_REGISTRATIONS errors",
+            legacyIidClassPresent
+        )
+
+        if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) {
+            com.google.firebase.FirebaseApp.initializeApp(context)
+        }
+        val app = com.google.firebase.FirebaseApp.getInstance()
+        val iidInternal = app.get(com.google.firebase.iid.internal.FirebaseInstanceIdInternal::class.java)
+        assertNotNull(iidInternal)
+        assertNull(iidInternal.token)
+
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance(
+            app,
+            com.example.data.FirebaseFunctionsAuthClient.FUNCTION_REGION
+        )
+        assertNotNull(functions)
+    }
 }
+

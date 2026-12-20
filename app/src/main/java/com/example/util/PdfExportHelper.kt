@@ -3,8 +3,11 @@ package com.example.util
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -108,11 +111,18 @@ object PdfExportHelper {
         if (clean.isEmpty()) return
 
         val usableW = (width - horizontalPadding * 2).coerceAtLeast(16f)
-        val workPaint = Paint(basePaint)
+        val workPaint = Paint(basePaint).apply {
+            isAntiAlias = true
+            isSubpixelText = true
+            isFilterBitmap = true
+            if (typeface == null) {
+                typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            }
+        }
         val originalSize = basePaint.textSize
 
         while (workPaint.textSize > minTextSize && workPaint.measureText(clean) > usableW) {
-            workPaint.textSize -= 0.35f
+            workPaint.textSize -= 0.3f
         }
 
         if (workPaint.measureText(clean) <= usableW) {
@@ -130,7 +140,7 @@ object PdfExportHelper {
         }
 
         // Wrap into 2 lines cleanly if a long value (like full address) still exceeds usableW at minTextSize
-        workPaint.textSize = (originalSize * 0.84f).coerceAtLeast(minTextSize)
+        workPaint.textSize = (originalSize * 0.88f).coerceAtLeast(minTextSize)
         val words = clean.split(Regex("\\s+"))
         val line1 = StringBuilder()
         val line2 = StringBuilder()
@@ -166,12 +176,52 @@ object PdfExportHelper {
             val baselineY = top + (height - (fm.bottom - fm.top)) / 2f - fm.top
             canvas.drawText(fitted, drawX, baselineY, workPaint)
         } else {
-            val totalTextH = singleH * 2f + 1.5f
+            val lineGap = 2.4f
+            val totalTextH = singleH * 2f + lineGap
             val startTop = top + (height - totalTextH) / 2f
             val y1 = startTop - fm.ascent
-            val y2 = y1 + singleH + 1.5f
+            val y2 = y1 + singleH + lineGap
             canvas.drawText(firstLine, drawX, y1, workPaint)
             canvas.drawText(secondLine, drawX, y2, workPaint)
         }
+    }
+
+    /**
+     * Draws a bitmap aspect-filled (center-cropped, upper-biased for portraits) inside [destRect]
+     * so ID/passport photos fill their frame edge-to-edge without stretching or white bars.
+     */
+    fun drawCenterCroppedBitmap(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        destRect: Rect,
+        padding: Float = 1.5f
+    ) {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return
+        val dstLeft = destRect.left + padding
+        val dstTop = destRect.top + padding
+        val dstRight = destRect.right - padding
+        val dstBottom = destRect.bottom - padding
+        val dstW = (dstRight - dstLeft).coerceAtLeast(1f)
+        val dstH = (dstBottom - dstTop).coerceAtLeast(1f)
+        val targetRatio = dstW / dstH
+        val srcW = bitmap.width
+        val srcH = bitmap.height
+        val srcRatio = srcW.toFloat() / srcH.toFloat()
+
+        val srcRect = if (srcRatio > targetRatio) {
+            val cropW = (srcH * targetRatio).toInt().coerceIn(1, srcW)
+            val cropX = ((srcW - cropW) / 2).coerceIn(0, (srcW - cropW).coerceAtLeast(0))
+            Rect(cropX, 0, cropX + cropW, srcH)
+        } else {
+            val cropH = (srcW / targetRatio).toInt().coerceIn(1, srcH)
+            val cropY = ((srcH - cropH) * 0.25f).toInt().coerceIn(0, (srcH - cropH).coerceAtLeast(0))
+            Rect(0, cropY, srcW, cropY + cropH)
+        }
+        canvas.drawBitmap(
+            bitmap,
+            srcRect,
+            RectF(dstLeft, dstTop, dstRight, dstBottom),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
     }
 }

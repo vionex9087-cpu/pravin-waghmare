@@ -13,7 +13,8 @@ data class TravelingDayEntry(
     val closingKm: Int = 0,
     val manualKm: Int? = null,
     val amount: Double = 0.0,
-    val otherExpense: Double = 0.0
+    val otherExpense: Double = 0.0,
+    val otherExpenseNote: String = ""
 ) {
     val km: Int
         get() = manualKm ?: if (closingKm > openingKm) (closingKm - openingKm) else 0
@@ -112,7 +113,8 @@ data class TravelingSheetRecord(
                     closingKm = prev?.closingKm ?: 0,
                     manualKm = prev?.manualKm,
                     amount = prev?.amount ?: 0.0,
-                    otherExpense = prev?.otherExpense ?: 0.0
+                    otherExpense = prev?.otherExpense ?: 0.0,
+                    otherExpenseNote = prev?.otherExpenseNote ?: ""
                 )
             }
         }

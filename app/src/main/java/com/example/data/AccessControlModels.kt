@@ -8,14 +8,17 @@ object DesignationCatalog {
 
     val options: List<String> = listOf(
         "Owner",
+        "Regional Manager",
+        "ASM",
+        "TSM",
         "Field Officer",
         "Development Officer",
         "SR Development Officer",
         "Sales Officer",
         "Sales Executive",
         "SR Sales Executive",
-        "SM",
         "Office Staff",
+        "Dispatch Officer",
         "Factory Staff",
         "Godown Incharge",
         "Admin Officer",
@@ -28,13 +31,16 @@ object DesignationCatalog {
     fun isPreset(value: String): Boolean =
         presetOptions.any { it.equals(value.trim(), ignoreCase = true) }
 
-    fun isOwnerDesignation(value: String): Boolean =
-        value.trim().equals(OWNER, ignoreCase = true)
+    fun isOwnerDesignation(value: String): Boolean {
+        val clean = value.trim()
+        return clean.equals(OWNER, ignoreCase = true) ||
+            clean.equals("Owner (MD)", ignoreCase = true)
+    }
 
     fun defaultSystemRoleFor(designation: String): String {
         val clean = designation.trim()
         return when {
-            clean.equals(OWNER, ignoreCase = true) -> "Owner (MD)"
+            isOwnerDesignation(clean) -> "Owner (MD)"
             clean.isNotBlank() && !clean.equals(OTHER_OPTION, ignoreCase = true) -> clean
             else -> "Field Officer"
         }
@@ -74,16 +80,31 @@ object FormDropdownCatalogs {
         "Other"
     )
 
-    fun normalizeState(raw: String): String {
+    private val devanagariRegex = Regex("[\\u0900-\\u097F]")
+
+    fun toEnglishState(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
-        return states.firstOrNull { option ->
+        val matched = states.firstOrNull { option ->
             option != "Other" && (
                 option.equals(trimmed, ignoreCase = true) ||
                     option.startsWith("$trimmed (", ignoreCase = true)
                 )
-        } ?: trimmed
+        }
+        if (matched != null) {
+            return matched.substringBefore(" (").trim()
+        }
+        val openIdx = trimmed.indexOf('(')
+        if (openIdx > 0 && trimmed.endsWith(")")) {
+            val inside = trimmed.substring(openIdx)
+            if (devanagariRegex.containsMatchIn(inside)) {
+                return trimmed.substring(0, openIdx).trim()
+            }
+        }
+        return trimmed
     }
+
+    fun normalizeState(raw: String): String = toEnglishState(raw)
 
     val systemRoles: List<String> = listOf(
         "Owner (MD)",
@@ -95,8 +116,9 @@ object FormDropdownCatalogs {
         "Sales Officer",
         "Sales Executive",
         "SR Sales Executive",
-        "SM",
+        "ASM",
         "Office Admin",
+        "Dispatch Officer",
         "Factory Staff",
         "Godown Incharge",
         "Authorised Dealer",
@@ -119,6 +141,7 @@ object FormDropdownCatalogs {
         "UPI",
         "NEFT / RTGS",
         "DD",
+        "N/A",
         "Other"
     )
 }

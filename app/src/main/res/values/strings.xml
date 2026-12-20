@@ -2,8 +2,8 @@
     <string name="app_name">Blackworm</string>
     <string name="company_name_upper">BLACKWORM AGRITECH PVT LTD</string>
     <string name="company_tagline">Agriculture with new perspective</string>
-    <string name="default_user_name">Pravin Kumar Waghmare</string>
-    <string name="default_user_role">Asm</string>
+    <string name="default_user_name">Admin</string>
+    <string name="default_user_role">Owner</string>
     <string name="default_employee_code">BW-ASM-01</string>
 
     <string name="module_target_sheet">Target Sheet</string>
@@ -15,8 +15,10 @@
     <string name="module_dealer_management">Dealer Management</string>
     <string name="module_location_mapping">Location Mapping</string>
     <string name="module_traveling">Traveling</string>
+    <string name="module_punch_in">Punch In</string>
+    <string name="module_punch_out">Punch Out</string>
     <string name="module_schemes">Schemes</string>
-    <string name="module_reports">Reports</string>
+    <string name="module_reports">Daily Officer Report</string>
     <string name="module_settings">Settings</string>
     <string name="module_logout">Logout</string>
 
@@ -34,9 +36,9 @@
     <string name="cd_switch_user">Logged in user profile</string>
 
     <string name="login_title">Employee Login</string>
-    <string name="login_subtitle">Sign in to access your Blackworm Agritech dashboard</string>
+    <string name="login_subtitle">Sign in to access your company dashboard</string>
     <string name="label_full_name">Full Name</string>
-    <string name="hint_full_name">e.g. Pravin Kumar Waghmare</string>
+    <string name="hint_full_name">Enter your full name</string>
     <string name="label_designation">Designation / Role</string>
     <string name="label_employee_code">Employee ID (Optional)</string>
     <string name="hint_employee_code">e.g. BW-ASM-01</string>
@@ -156,7 +158,7 @@
     <string name="pl_upload_file">Upload File</string>
     <string name="pl_add_item">Add Product</string>
     <string name="pl_empty_title">No Price List Items</string>
-    <string name="pl_empty_subtitle">Upload a PDF, Excel, CSV, or Photo file to extract products, preview &amp; save.</string>
+    <string name="pl_empty_subtitle">Tap Upload File or Add Product to manage items.</string>
     <string name="pl_preview_title">Review &amp; Verify Price List</string>
     <string name="pl_save_all">Confirm &amp; Save</string>
 
@@ -181,4 +183,29 @@
     <string name="sync_conflicts_tab">Conflict Review</string>
     <string name="login_id_label">Login ID</string>
     <string name="login_password_label">Password</string>
+
+    <string name="col_screen_title">Collections</string>
+    <string name="col_record_payment">Collect Payment</string>
+    <string name="col_empty_title">No Collections Recorded</string>
+    <string name="col_empty_subtitle">Select a party or tap Collect Payment to record receipts and update outstanding dues.</string>
+
+    <string name="rep_screen_title">Daily Officer Reports</string>
+    <string name="rep_empty_title">No Report Entries</string>
+    <string name="rep_empty_subtitle">Daily KM logs, expenses, and target achievements will appear here.</string>
+
+    <string name="loc_screen_title">Location Mapping</string>
+    <string name="loc_add_shop">Pin Shop Location</string>
+    <string name="loc_capture_gps">Capture Live GPS</string>
+    <string name="loc_empty_title">No Shops Mapped Yet</string>
+    <string name="loc_empty_subtitle">Capture live village &amp; shop GPS coordinates independently of dealer forms.</string>
+
+    <string name="dp_daily_punch">Daily KM Punch</string>
+    <string name="dp_punch_in">Punch In (Opening KM)</string>
+    <string name="dp_punch_out">Punch Out &amp; Submit</string>
+    <string name="dp_approvals">Approvals</string>
+    <string name="dp_history">Audit History</string>
+
+    <string name="orders_screen_title">Orders &amp; Dispatch</string>
+    <string name="orders_empty_title">No Orders Yet</string>
+    <string name="orders_empty_subtitle">Tap New Order to submit dealer orders through Approval, Packing, Dispatch, and POD Delivery.</string>
 </resources>

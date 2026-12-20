@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,14 +37,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.outlined.Person
-import com.example.ui.icons.PictureAsPdf
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
-import com.example.ui.icons.Save
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -51,13 +47,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.icons.PictureAsPdf
+import com.example.ui.icons.Save
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -68,6 +65,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +75,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -95,10 +95,13 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DesignationCatalog
 import com.example.data.MonthTargetEntry
+import com.example.data.OperationsAccessHelper
 import com.example.data.TargetSheet
 import com.example.data.UserFormRecord
+import com.example.ui.components.AutoFitSingleLineText
 import com.example.ui.components.BlackwormLogoMark
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.LocalCompanyProfile
 import com.example.ui.components.PdfActionChooserDialog
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.BrandCrimsonDark
@@ -107,18 +110,18 @@ import com.example.util.TargetSheetPdfGenerator
 import kotlinx.coroutines.launch
 
 private val SheetHeaderDark = Color(0xFF0F172A)
-private val SheetQuarterBg = Color(0xFFDCEBFF)
+private val SheetQuarterBg = Color(0xFFEAF2FF)
 private val SheetBorder = Color(0xFF475569)
 private val SheetEditableBg = Color(0xFFFAFCFF)
 private val SheetActiveBg = Color(0xFFFFF5F5)
 private val SheetBlueValue = Color(0xFF1D4ED8)
 private val SheetDarkText = Color(0xFF090D16)
-private val SheetDeskBg = Color(0xFFE2E8F0)
+private val SheetDeskBg = Color(0xFFEDF1F6)
 
 private const val BASE_A4_WIDTH_DP = 595f
 private const val BASE_A4_HEIGHT_DP = 842f
-private const val MIN_ZOOM = 0.75f
-private const val MAX_ZOOM = 2.60f
+private const val MIN_ZOOM = 0.65f
+private const val MAX_ZOOM = 3.50f
 
 private sealed interface ActiveSheetCell {
     data object Officer : ActiveSheetCell
@@ -204,12 +207,13 @@ fun TargetSheetFormScreen(
     isAdmin: Boolean = false,
     users: List<UserFormRecord> = emptyList(),
     allSheets: List<TargetSheet> = emptyList(),
-    onOpenAllSheets: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onOpenAllSheets: (() -> Unit)? = null,
     onBack: () -> Unit,
     onSave: (TargetSheet, (Result<String>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val companyLogoPath = LocalCompanyLogoPath.current
+    val companyProfile = LocalCompanyProfile.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val savedMsg = stringResource(R.string.ts_saved_msg)
@@ -218,21 +222,23 @@ fun TargetSheetFormScreen(
     var currentSheet by remember(initialSheet.id) { mutableStateOf(initialSheet) }
     var showUserDropdown by remember { mutableStateOf(false) }
 
-    val userOptions = remember(isAdmin, defaultOfficerName, users) {
+    val userOptions = remember(isAdmin, users, allSheets) {
         if (!isAdmin) {
             emptyList()
         } else {
             val deduped = linkedMapOf<String, TargetUserOption>()
+            deduped[com.example.data.CompanyTargetAggregator.COMPANY_SHEET_ID] = TargetUserOption(
+                userId = com.example.data.CompanyTargetAggregator.COMPANY_SHEET_ID,
+                fullName = com.example.data.CompanyTargetAggregator.COMPANY_OFFICER_NAME,
+                designation = "Auto-Total (All Officers)",
+                centerHq = "All Officers"
+            )
             users.forEach { u ->
+                val isExcludedUser = OperationsAccessHelper.isExcludedFromReports(u)
                 val cleanName = u.fullName.trim()
-                if (cleanName.isNotEmpty()) {
+                if (!isExcludedUser && cleanName.isNotEmpty()) {
                     val key = cleanName.lowercase()
-                    val isOwnerUser = u.isOwnerAdmin || DesignationCatalog.isOwnerDesignation(u.designation)
-                    val cleanDesignation = if (isOwnerUser) {
-                        DesignationCatalog.OWNER
-                    } else {
-                        u.designation.ifBlank { u.systemRole }
-                    }
+                    val cleanDesignation = u.designation.ifBlank { u.systemRole }
                     if (!deduped.containsKey(key)) {
                         deduped[key] = TargetUserOption(
                             userId = u.id,
@@ -243,28 +249,11 @@ fun TargetSheetFormScreen(
                     }
                 }
             }
-            val ownerName = defaultOfficerName.trim().ifBlank { DesignationCatalog.OWNER }
-            val hasOwnerInUsers = deduped.values.any {
-                DesignationCatalog.isOwnerDesignation(it.designation)
-            }
-            if (!hasOwnerInUsers && !deduped.containsKey(ownerName.lowercase())) {
-                val combined = mutableListOf(
-                    TargetUserOption(
-                        userId = "",
-                        fullName = ownerName,
-                        designation = DesignationCatalog.OWNER,
-                        centerHq = ""
-                    )
-                )
-                combined.addAll(deduped.values)
-                combined
-            } else {
-                deduped.values.sortedByDescending {
-                    DesignationCatalog.isOwnerDesignation(it.designation)
-                }
-            }
+            deduped.values.toList()
         }
     }
+
+    val isCompanySummaryMode = com.example.data.CompanyTargetAggregator.isCompanySummarySheet(currentSheet)
 
     var autoCalcCollection by rememberSaveable { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
@@ -274,6 +263,11 @@ fun TargetSheetFormScreen(
     }
     var activeCell by remember { mutableStateOf<ActiveSheetCell?>(null) }
     var userZoom by rememberSaveable { mutableFloatStateOf(1.0f) }
+
+    BackHandler {
+        activeCell = null
+        onBack()
+    }
 
     var docRef by rememberSaveable(selectionVersion, initialSheet.id) {
         mutableStateOf(currentSheet.docRef)
@@ -312,7 +306,27 @@ fun TargetSheetFormScreen(
         }
     }
 
-    LaunchedEffect(allSheets, currentSheet.id) {
+    LaunchedEffect(allSheets, users, currentSheet.id, isCompanySummaryMode) {
+        if (isCompanySummaryMode) {
+            val aggregated = com.example.data.CompanyTargetAggregator.build(
+                allSheets = allSheets,
+                allUsers = users,
+                yearLabel = yearLabel.ifBlank { "2026-27" }
+            )
+            currentSheet = aggregated
+            docRef = aggregated.docRef
+            officerName = aggregated.officerName
+            centerHq = aggregated.centerHq
+            yearLabel = aggregated.yearLabel
+            lySaleText = if (aggregated.lySaleLakh == 0.0) "" else TargetSheetPdfGenerator.formatDec(aggregated.lySaleLakh)
+            lyOutstdText = if (aggregated.lyOutstdLakh == 0.0) "" else TargetSheetPdfGenerator.formatDec(aggregated.lyOutstdLakh)
+            lyCollText = if (aggregated.lyCollLakh == 0.0) "" else TargetSheetPdfGenerator.formatDec(aggregated.lyCollLakh)
+            currOutstdText = if (aggregated.currOutstdLakh == 0.0) "" else TargetSheetPdfGenerator.formatDec(aggregated.currOutstdLakh)
+            collTargetPctText = TargetSheetPdfGenerator.formatPctNumber(aggregated.collTargetPercent)
+            monthRows.clear()
+            monthRows.addAll(aggregated.months.map { MonthSheetRowState.fromEntry(it) })
+            return@LaunchedEffect
+        }
         val id = currentSheet.id
         if (id.isNotBlank() && !isSaving && activeCell == null) {
             val remote = allSheets.firstOrNull { it.id == id }
@@ -375,7 +389,8 @@ fun TargetSheetFormScreen(
                 TargetSheetPdfGenerator.generateAndSharePdf(
                     context = context,
                     sheet = buildCurrentSheet(),
-                    logoPath = companyLogoPath
+                    logoPath = companyLogoPath,
+                    companyProfile = companyProfile
                 )
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF export failed")
@@ -390,11 +405,38 @@ fun TargetSheetFormScreen(
                 val (_, location) = TargetSheetPdfGenerator.downloadPdf(
                     context = context,
                     sheet = buildCurrentSheet(),
-                    logoPath = companyLogoPath
+                    logoPath = companyLogoPath,
+                    companyProfile = companyProfile
                 )
                 snackbarHostState.showSnackbar("PDF saved to $location")
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF download failed")
+            }
+        }
+    }
+
+    fun triggerSave() {
+        if (isSaving || isCompanySummaryMode) return
+        activeCell = null
+        val sheetToSave = buildCurrentSheet()
+        if (sheetToSave.officerName.isBlank()) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Officer name is required")
+            }
+            return
+        }
+        isSaving = true
+        onSave(sheetToSave) { result ->
+            isSaving = false
+            result.onSuccess { newId ->
+                activeSheetId = newId
+                scope.launch { snackbarHostState.showSnackbar(savedMsg) }
+            }.onFailure { err ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        err.localizedMessage ?: "Failed to save"
+                    )
+                }
             }
         }
     }
@@ -411,106 +453,58 @@ fun TargetSheetFormScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
+            ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
+                    // Officer Name row with borderless inline PDF & Save actions (maximum vertical space)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
-                            .padding(horizontal = 6.dp),
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.testTag("ts_form_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = stringResource(R.string.cd_back)
-                            )
-                        }
-                        Text(
-                            text = stringResource(R.string.module_target_sheet),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = {
-                                activeCell = null
-                                showPdfOptions = true
-                            },
-                            modifier = Modifier.testTag("ts_form_share_pdf_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PictureAsPdf,
-                                contentDescription = stringResource(R.string.ts_share_pdf),
-                                tint = TargetBlue
-                            )
-                        }
-                        if (isAdmin && onOpenAllSheets != null) {
-                            IconButton(
-                                onClick = onOpenAllSheets,
-                                modifier = Modifier.testTag("ts_all_sheets_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.List,
-                                    contentDescription = stringResource(R.string.ts_all_sheets_btn),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (isAdmin && userOptions.isNotEmpty()) {
+                            val selectedOption = userOptions.firstOrNull { opt ->
+                                (currentSheet.userId.isNotBlank() && opt.userId == currentSheet.userId) ||
+                                    (currentSheet.userId.isBlank() && opt.userId.isBlank() &&
+                                        (currentSheet.officerName.isBlank() || currentSheet.officerName.equals(opt.fullName, ignoreCase = true)))
+                            } ?: userOptions.firstOrNull { opt ->
+                                opt.fullName.equals(officerName, ignoreCase = true)
+                            } ?: userOptions.first()
 
-                    // Compact User Selector Dropdown for Owner (no zoom +/- buttons)
-                    if (isAdmin && userOptions.isNotEmpty()) {
-                        val selectedOption = userOptions.firstOrNull { opt ->
-                            (currentSheet.userId.isNotBlank() && opt.userId == currentSheet.userId) ||
-                                (currentSheet.userId.isBlank() && opt.userId.isBlank() &&
-                                    (currentSheet.officerName.isBlank() || currentSheet.officerName.equals(opt.fullName, ignoreCase = true)))
-                        } ?: userOptions.firstOrNull { opt ->
-                            opt.fullName.equals(officerName, ignoreCase = true)
-                        } ?: userOptions.first()
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box {
+                            Box(modifier = Modifier.weight(1f)) {
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = TargetBlue.copy(alpha = 0.09f),
-                                    border = BorderStroke(1.dp, TargetBlue.copy(alpha = 0.35f)),
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = TargetBlue.copy(alpha = 0.08f),
+                                    border = BorderStroke(0.8.dp, TargetBlue.copy(alpha = 0.35f)),
                                     modifier = Modifier
-                                        .widthIn(min = 120.dp, max = 300.dp)
-                                        .heightIn(min = 38.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .widthIn(min = 100.dp)
+                                        .height(24.dp)
+                                        .clip(RoundedCornerShape(6.dp))
                                         .clickable { showUserDropdown = true }
                                         .testTag("ts_user_dropdown_selector")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Person,
                                             contentDescription = null,
                                             tint = TargetBlue,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(12.dp)
                                         )
                                         Text(
                                             text = selectedOption.fullName,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = SheetDarkText,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
@@ -518,14 +512,17 @@ fun TargetSheetFormScreen(
                                             imageVector = Icons.Rounded.ArrowDropDown,
                                             contentDescription = null,
                                             tint = TargetBlue,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
 
                                 DropdownMenu(
                                     expanded = showUserDropdown,
-                                    onDismissRequest = { showUserDropdown = false }
+                                    onDismissRequest = { showUserDropdown = false },
+                                    modifier = Modifier
+                                        .widthIn(min = 240.dp, max = 360.dp)
+                                        .heightIn(max = 360.dp)
                                 ) {
                                     userOptions.forEach { option ->
                                         val isSelected = option.userId == selectedOption.userId &&
@@ -539,13 +536,21 @@ fun TargetSheetFormScreen(
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(
                                                             text = option.fullName,
-                                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                                            fontSize = 13.sp
+                                                            fontSize = 13.5.sp,
+                                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                                                            color = SheetDarkText,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.fillMaxWidth()
                                                         )
                                                         Text(
                                                             text = option.designation,
-                                                            fontSize = 11.sp,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = Color(0xFF475569),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
                                                     if (isSelected) {
@@ -560,21 +565,29 @@ fun TargetSheetFormScreen(
                                             },
                                             onClick = {
                                                 showUserDropdown = false
-                                                val matched = allSheets.firstOrNull { s ->
-                                                    (option.userId.isNotBlank() && s.userId == option.userId) ||
-                                                        (option.userId.isBlank() && s.userId.isBlank() &&
-                                                            s.officerName.equals(option.fullName, ignoreCase = true)) ||
-                                                        (option.fullName.isNotBlank() &&
-                                                            s.officerName.equals(option.fullName, ignoreCase = true))
+                                                val nextSheet = if (option.userId == com.example.data.CompanyTargetAggregator.COMPANY_SHEET_ID) {
+                                                    com.example.data.CompanyTargetAggregator.build(
+                                                        allSheets = allSheets,
+                                                        allUsers = users,
+                                                        yearLabel = yearLabel.ifBlank { "2026-27" }
+                                                    )
+                                                } else {
+                                                    val matched = allSheets.firstOrNull { s ->
+                                                        (option.userId.isNotBlank() && s.userId == option.userId) ||
+                                                            (option.userId.isBlank() && s.userId.isBlank() &&
+                                                                s.officerName.equals(option.fullName, ignoreCase = true)) ||
+                                                            (option.fullName.isNotBlank() &&
+                                                                s.officerName.equals(option.fullName, ignoreCase = true))
+                                                    }
+                                                    val baseSheet = matched ?: TargetSheet(
+                                                        userId = option.userId,
+                                                        officerName = option.fullName,
+                                                        centerHq = option.centerHq
+                                                    )
+                                                    if (baseSheet.userId.isBlank() && option.userId.isNotBlank()) {
+                                                        baseSheet.copy(userId = option.userId)
+                                                    } else baseSheet
                                                 }
-                                                val baseSheet = matched ?: TargetSheet(
-                                                    userId = option.userId,
-                                                    officerName = option.fullName,
-                                                    centerHq = option.centerHq
-                                                )
-                                                val nextSheet = if (baseSheet.userId.isBlank() && option.userId.isNotBlank()) {
-                                                    baseSheet.copy(userId = option.userId)
-                                                } else baseSheet
                                                 activeCell = null
                                                 currentSheet = nextSheet
                                                 selectionVersion++
@@ -583,99 +596,117 @@ fun TargetSheetFormScreen(
                                     }
                                 }
                             }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(modifier = Modifier.navigationBarsPadding()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                activeCell = null
-                                showPdfOptions = true
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.2.dp, TargetBlue),
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.PictureAsPdf,
-                                contentDescription = null,
-                                tint = TargetBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "PDF",
-                                color = TargetBlue,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                activeCell = null
-                                val sheetToSave = buildCurrentSheet()
-                                if (sheetToSave.officerName.isBlank()) {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Officer name is required")
-                                    }
-                                    return@Button
-                                }
-                                isSaving = true
-                                onSave(sheetToSave) { result ->
-                                    isSaving = false
-                                    result.onSuccess { newId ->
-                                        activeSheetId = newId
-                                        scope.launch { snackbarHostState.showSnackbar(savedMsg) }
-                                    }.onFailure { err ->
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                err.localizedMessage ?: "Failed to save"
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            enabled = !isSaving,
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("ts_save_button")
-                        ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp)
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Person,
+                                    contentDescription = null,
+                                    tint = TargetBlue,
+                                    modifier = Modifier.size(13.dp)
                                 )
-                            } else {
-                                Icon(Icons.Rounded.Save, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.ts_save),
-                                    fontWeight = FontWeight.Bold
+                                AutoFitSingleLineText(
+                                    text = officerName.ifBlank { defaultOfficerName.ifBlank { "Target Officer" } },
+                                    maxFontSize = 11.5.sp,
+                                    minFontSize = 7.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = SheetDarkText,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                             }
                         }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable {
+                                        activeCell = null
+                                        showPdfOptions = true
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("ts_form_share_pdf_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PictureAsPdf,
+                                    contentDescription = "PDF",
+                                    tint = TargetBlue,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "PDF",
+                                    color = TargetBlue,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            if (isCompanySummaryMode) {
+                                Text(
+                                    text = "Auto-Total",
+                                    color = TargetBlue,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .clickable(enabled = !isSaving) { triggerSave() }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .testTag("ts_save_button"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    if (isSaving) {
+                                        CircularProgressIndicator(
+                                            color = BrandCrimson,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Save,
+                                            contentDescription = "Save",
+                                            tint = BrandCrimson,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Save",
+                                            color = BrandCrimson,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
     ) { innerPadding ->
+        val currentZoom by rememberUpdatedState(userZoom)
+        var livePinchScale by remember { mutableFloatStateOf(1f) }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -685,28 +716,40 @@ fun TargetSheetFormScreen(
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        var activePinch = 1f
+                        var didPinch = false
                         do {
                             val event = awaitPointerEvent()
                             val pressedCount = event.changes.count { it.pressed }
                             if (pressedCount >= 2) {
                                 val zoomChange = event.calculateZoom()
                                 if (zoomChange != 1f) {
-                                    userZoom = (userZoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                                    didPinch = true
+                                    val amplified = 1f + (zoomChange - 1f) * 1.35f
+                                    val clampedTotal = (currentZoom * activePinch * amplified)
+                                        .coerceIn(MIN_ZOOM, MAX_ZOOM)
+                                    activePinch = clampedTotal / currentZoom.coerceAtLeast(0.01f)
+                                    livePinchScale = activePinch
                                     event.changes.forEach { it.consume() }
                                 }
                             }
                         } while (event.changes.any { it.pressed })
+
+                        if (didPinch && kotlin.math.abs(activePinch - 1f) > 0.005f) {
+                            userZoom = (currentZoom * activePinch).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                        }
+                        livePinchScale = 1f
                     }
                 }
         ) {
             val viewportWidth = maxWidth
             val horizontalDeskPadding = if (viewportWidth >= 640.dp) 24.dp else 6.dp
             val availablePaperWidth = (viewportWidth - horizontalDeskPadding * 2).coerceAtLeast(240.dp)
-            val fitScale = (availablePaperWidth.value / BASE_A4_WIDTH_DP).coerceIn(0.42f, 1.45f)
+            val fitScale = (availablePaperWidth.value / BASE_A4_WIDTH_DP).coerceIn(0.45f, 1.45f)
             val s = fitScale * userZoom
 
             fun sdp(base: Float): Dp = (base * s).dp
-            fun ssp(base: Float): TextUnit = (base * s).sp
+            fun ssp(base: Float): TextUnit = (base * s * 1.30f).sp
 
             val paperWidth = sdp(BASE_A4_WIDTH_DP)
             val paperMinHeight = sdp(BASE_A4_HEIGHT_DP)
@@ -723,17 +766,29 @@ fun TargetSheetFormScreen(
                 Box(
                     modifier = Modifier
                         .widthIn(min = viewportWidth)
+                        .navigationBarsPadding()
                         .padding(horizontal = horizontalDeskPadding, vertical = 10.dp),
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Surface(
                         color = Color.White,
-                        shape = RoundedCornerShape(sdp(4f)),
-                        shadowElevation = 6.dp,
-                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                        shape = RoundedCornerShape(sdp(6f)),
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(1.dp, Color(0xFFD6DFE9)),
                         modifier = Modifier
                             .width(paperWidth)
                             .heightIn(min = paperMinHeight)
+                            .then(
+                                if (livePinchScale != 1f) {
+                                    Modifier.graphicsLayer {
+                                        scaleX = livePinchScale
+                                        scaleY = livePinchScale
+                                        transformOrigin = TransformOrigin(0f, 0f)
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                     ) {
                         Column(
                             modifier = Modifier
@@ -754,37 +809,43 @@ fun TargetSheetFormScreen(
                                 Spacer(modifier = Modifier.width(sdp(14f)))
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
-                                        text = "BLACKWORM AGRITECH PVT LTD",
+                                        text = companyProfile.displayCompanyName,
                                         color = BrandCrimsonDark,
                                         fontSize = ssp(17f),
                                         lineHeight = ssp(20f),
                                         fontWeight = FontWeight.ExtraBold,
                                         textAlign = TextAlign.Center
                                     )
-                                    Text(
-                                        text = "CIN: U01409PN2022PTC217246  •  GST No.: 27AALCB3069J1ZC",
-                                        color = SheetDarkText,
-                                        fontSize = ssp(10f),
-                                        lineHeight = ssp(13f),
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "Address: Gat No. 17, Vijaynagar (Mhaisal), Tal. Miraj, Dist. Sangli – 416409",
-                                        color = SheetDarkText,
-                                        fontSize = ssp(10f),
-                                        lineHeight = ssp(13f),
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "+91 7798716201    •    blackwormagritechpvtltd@gmail.com",
-                                        color = SheetDarkText,
-                                        fontSize = ssp(10f),
-                                        lineHeight = ssp(13f),
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center
-                                    )
+                                    if (companyProfile.cinGstDisplayLine.isNotBlank()) {
+                                        Text(
+                                            text = companyProfile.cinGstDisplayLine,
+                                            color = SheetDarkText,
+                                            fontSize = ssp(10f),
+                                            lineHeight = ssp(13f),
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                    if (companyProfile.address.isNotBlank()) {
+                                        Text(
+                                            text = "Address: ${companyProfile.address}",
+                                            color = SheetDarkText,
+                                            fontSize = ssp(10f),
+                                            lineHeight = ssp(13f),
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                    if (companyProfile.contactDisplayLine.isNotBlank()) {
+                                        Text(
+                                            text = companyProfile.contactDisplayLine,
+                                            color = SheetDarkText,
+                                            fontSize = ssp(10f),
+                                            lineHeight = ssp(13f),
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
                                 }
                             }
 
@@ -826,16 +887,16 @@ fun TargetSheetFormScreen(
                             ) {
                                 TapToEditInfoCell(
                                     label = "Officer -",
-                                    isActive = activeCell == ActiveSheetCell.Officer,
+                                    isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.Officer,
                                     value = officerName,
                                     placeholder = "Officer Name",
                                     rowHeight = infoRowHeight,
                                     scale = s,
                                     keyboardType = KeyboardType.Text,
                                     capitalization = KeyboardCapitalization.Words,
-                                    onActivate = { activeCell = ActiveSheetCell.Officer },
-                                    onValueChange = { officerName = it },
-                                    onNext = { activeCell = ActiveSheetCell.Officer.nextCell() },
+                                    onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.Officer },
+                                    onValueChange = { if (!isCompanySummaryMode) officerName = it },
+                                    onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.Officer.nextCell() },
                                     modifier = Modifier
                                         .weight(1.55f)
                                         .fillMaxHeight()
@@ -843,32 +904,32 @@ fun TargetSheetFormScreen(
                                 )
                                 TapToEditInfoCell(
                                     label = "L.Y. Sale -",
-                                    isActive = activeCell == ActiveSheetCell.LySale,
+                                    isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.LySale,
                                     value = lySaleText,
                                     placeholder = "0.00",
                                     suffix = "LAKH",
                                     rowHeight = infoRowHeight,
                                     scale = s,
                                     keyboardType = KeyboardType.Decimal,
-                                    onActivate = { activeCell = ActiveSheetCell.LySale },
-                                    onValueChange = { lySaleText = filterDecimal(it) },
-                                    onNext = { activeCell = ActiveSheetCell.LySale.nextCell() },
+                                    onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.LySale },
+                                    onValueChange = { if (!isCompanySummaryMode) lySaleText = filterDecimal(it) },
+                                    onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.LySale.nextCell() },
                                     modifier = Modifier
                                         .weight(0.95f)
                                         .fillMaxHeight()
                                 )
                                 TapToEditInfoCell(
                                     label = "L.Y. Coll. -",
-                                    isActive = activeCell == ActiveSheetCell.LyColl,
+                                    isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.LyColl,
                                     value = lyCollText,
                                     placeholder = "0.00",
                                     suffix = "LAKH",
                                     rowHeight = infoRowHeight,
                                     scale = s,
                                     keyboardType = KeyboardType.Decimal,
-                                    onActivate = { activeCell = ActiveSheetCell.LyColl },
-                                    onValueChange = { lyCollText = filterDecimal(it) },
-                                    onNext = { activeCell = ActiveSheetCell.LyColl.nextCell() },
+                                    onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.LyColl },
+                                    onValueChange = { if (!isCompanySummaryMode) lyCollText = filterDecimal(it) },
+                                    onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.LyColl.nextCell() },
                                     modifier = Modifier
                                         .weight(0.95f)
                                         .fillMaxHeight()
@@ -882,16 +943,16 @@ fun TargetSheetFormScreen(
                             ) {
                                 TapToEditInfoCell(
                                     label = "Center (HQ) -",
-                                    isActive = activeCell == ActiveSheetCell.CenterHq,
+                                    isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.CenterHq,
                                     value = centerHq,
                                     placeholder = "Enter HQ",
                                     rowHeight = infoRowHeight,
                                     scale = s,
                                     keyboardType = KeyboardType.Text,
                                     capitalization = KeyboardCapitalization.Words,
-                                    onActivate = { activeCell = ActiveSheetCell.CenterHq },
-                                    onValueChange = { centerHq = it },
-                                    onNext = { activeCell = ActiveSheetCell.CenterHq.nextCell() },
+                                    onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.CenterHq },
+                                    onValueChange = { if (!isCompanySummaryMode) centerHq = it },
+                                    onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.CenterHq.nextCell() },
                                     modifier = Modifier
                                         .weight(1.55f)
                                         .fillMaxHeight()
@@ -908,16 +969,16 @@ fun TargetSheetFormScreen(
                                 )
                                 TapToEditInfoCell(
                                     label = "Curr. Outstd -",
-                                    isActive = activeCell == ActiveSheetCell.CurrOutstd,
+                                    isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.CurrOutstd,
                                     value = currOutstdText,
                                     placeholder = "0.00",
                                     suffix = "LAKH",
                                     rowHeight = infoRowHeight,
                                     scale = s,
                                     keyboardType = KeyboardType.Decimal,
-                                    onActivate = { activeCell = ActiveSheetCell.CurrOutstd },
-                                    onValueChange = { currOutstdText = filterDecimal(it) },
-                                    onNext = { activeCell = ActiveSheetCell.CurrOutstd.nextCell() },
+                                    onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.CurrOutstd },
+                                    onValueChange = { if (!isCompanySummaryMode) currOutstdText = filterDecimal(it) },
+                                    onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.CurrOutstd.nextCell() },
                                     modifier = Modifier
                                         .weight(0.95f)
                                         .fillMaxHeight()
@@ -931,59 +992,63 @@ fun TargetSheetFormScreen(
                             ) {
                                 TapToEditInfoCell(
                                     label = "Year -",
-                                    isActive = activeCell == ActiveSheetCell.YearCell,
+                                    isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.YearCell,
                                     value = yearLabel,
                                     placeholder = "2026-27",
                                     rowHeight = infoRowHeight,
                                     scale = s,
                                     keyboardType = KeyboardType.Text,
-                                    onActivate = { activeCell = ActiveSheetCell.YearCell },
+                                    onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.YearCell },
                                     onValueChange = {
-                                        yearLabel = it
-                                        if (docRef.startsWith("BW/TS/")) {
-                                            docRef = "BW/TS/${it.trim()}"
+                                        if (!isCompanySummaryMode) {
+                                            yearLabel = it
+                                            if (docRef.startsWith("BW/TS/")) {
+                                                docRef = "BW/TS/${it.trim()}"
+                                            }
                                         }
                                     },
-                                    onNext = { activeCell = ActiveSheetCell.YearCell.nextCell() },
+                                    onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.YearCell.nextCell() },
                                     modifier = Modifier
                                         .weight(1.55f)
                                         .fillMaxHeight()
                                 )
                                 TapToEditInfoCell(
                                     label = "L.Y. Outstd -",
-                                    isActive = activeCell == ActiveSheetCell.LyOutstd,
+                                    isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.LyOutstd,
                                     value = lyOutstdText,
                                     placeholder = "0.00",
                                     suffix = "LAKH",
                                     rowHeight = infoRowHeight,
                                     scale = s,
                                     keyboardType = KeyboardType.Decimal,
-                                    onActivate = { activeCell = ActiveSheetCell.LyOutstd },
-                                    onValueChange = { lyOutstdText = filterDecimal(it) },
-                                    onNext = { activeCell = ActiveSheetCell.LyOutstd.nextCell() },
+                                    onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.LyOutstd },
+                                    onValueChange = { if (!isCompanySummaryMode) lyOutstdText = filterDecimal(it) },
+                                    onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.LyOutstd.nextCell() },
                                     modifier = Modifier
                                         .weight(0.95f)
                                         .fillMaxHeight()
                                 )
                                 TapToEditInfoCell(
                                     label = "Coll. Target -",
-                                    isActive = activeCell == ActiveSheetCell.CollTargetPct,
+                                    isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.CollTargetPct,
                                     value = collTargetPctText,
                                     placeholder = "50",
                                     suffix = "%",
                                     rowHeight = infoRowHeight,
                                     scale = s,
                                     keyboardType = KeyboardType.Decimal,
-                                    onActivate = { activeCell = ActiveSheetCell.CollTargetPct },
+                                    onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.CollTargetPct },
                                     onValueChange = { newText ->
-                                        val filtered = filterDecimal(newText)
-                                        collTargetPctText = filtered
-                                        if (autoCalcCollection) {
-                                            val pct = filtered.toDoubleOrNull()?.coerceIn(0.0, 100.0)
-                                            if (pct != null) recalcAllCollections(pct)
+                                        if (!isCompanySummaryMode) {
+                                            val filtered = filterDecimal(newText)
+                                            collTargetPctText = filtered
+                                            if (autoCalcCollection) {
+                                                val pct = filtered.toDoubleOrNull()?.coerceIn(0.0, 100.0)
+                                                if (pct != null) recalcAllCollections(pct)
+                                            }
                                         }
                                     },
-                                    onNext = { activeCell = ActiveSheetCell.CollTargetPct.nextCell() },
+                                    onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.CollTargetPct.nextCell() },
                                     modifier = Modifier
                                         .weight(0.95f)
                                         .fillMaxHeight()
@@ -1052,40 +1117,42 @@ fun TargetSheetFormScreen(
                                             baseFontSize = 11.2f
                                         )
                                         TapToEditNumericCell(
-                                            isActive = activeCell == ActiveSheetCell.MonthTarget(monthIdx),
+                                            isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.MonthTarget(monthIdx),
                                             value = rowState.targetText,
                                             modifier = Modifier.weight(columnWeights[2]),
                                             rowHeight = tableRowHeight,
                                             scale = s,
                                             textColor = SheetDarkText,
-                                            onActivate = { activeCell = ActiveSheetCell.MonthTarget(monthIdx) },
+                                            onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.MonthTarget(monthIdx) },
                                             onValueChange = { text ->
-                                                monthRows[monthIdx] = rowState.copy(targetText = text)
+                                                if (!isCompanySummaryMode) monthRows[monthIdx] = rowState.copy(targetText = text)
                                             },
-                                            onNext = { activeCell = ActiveSheetCell.MonthTarget(monthIdx).nextCell() }
+                                            onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.MonthTarget(monthIdx).nextCell() }
                                         )
                                         TapToEditNumericCell(
-                                            isActive = activeCell == ActiveSheetCell.MonthAchieve(monthIdx),
+                                            isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.MonthAchieve(monthIdx),
                                             value = rowState.achieveText,
                                             modifier = Modifier.weight(columnWeights[3]),
                                             rowHeight = tableRowHeight,
                                             scale = s,
                                             textColor = SheetBlueValue,
-                                            onActivate = { activeCell = ActiveSheetCell.MonthAchieve(monthIdx) },
+                                            onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.MonthAchieve(monthIdx) },
                                             onValueChange = { text ->
-                                                val pct = collTargetPctText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 50.0
-                                                val updatedColl = if (autoCalcCollection) {
-                                                    val coll = TargetSheet.computeCollectionTarget(text.toDoubleOrNull(), pct)
-                                                    if (coll == null) "" else TargetSheetPdfGenerator.formatDec(coll)
-                                                } else {
-                                                    rowState.collectionText
+                                                if (!isCompanySummaryMode) {
+                                                    val pct = collTargetPctText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 50.0
+                                                    val updatedColl = if (autoCalcCollection) {
+                                                        val coll = TargetSheet.computeCollectionTarget(text.toDoubleOrNull(), pct)
+                                                        if (coll == null) "" else TargetSheetPdfGenerator.formatDec(coll)
+                                                    } else {
+                                                        rowState.collectionText
+                                                    }
+                                                    monthRows[monthIdx] = rowState.copy(
+                                                        achieveText = text,
+                                                        collectionText = updatedColl
+                                                    )
                                                 }
-                                                monthRows[monthIdx] = rowState.copy(
-                                                    achieveText = text,
-                                                    collectionText = updatedColl
-                                                )
                                             },
-                                            onNext = { activeCell = ActiveSheetCell.MonthAchieve(monthIdx).nextCell() }
+                                            onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.MonthAchieve(monthIdx).nextCell() }
                                         )
                                         StaticTableCell(
                                             text = entry.achievementPercent?.let { "${TargetSheetPdfGenerator.formatOneDec(it)}%" } ?: "",
@@ -1096,30 +1163,30 @@ fun TargetSheetFormScreen(
                                             baseFontSize = 12f
                                         )
                                         TapToEditNumericCell(
-                                            isActive = activeCell == ActiveSheetCell.MonthCollection(monthIdx),
+                                            isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.MonthCollection(monthIdx),
                                             value = rowState.collectionText,
                                             modifier = Modifier.weight(columnWeights[5]),
                                             rowHeight = tableRowHeight,
                                             scale = s,
                                             textColor = SheetDarkText,
-                                            onActivate = { activeCell = ActiveSheetCell.MonthCollection(monthIdx) },
+                                            onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.MonthCollection(monthIdx) },
                                             onValueChange = { text ->
-                                                monthRows[monthIdx] = rowState.copy(collectionText = text)
+                                                if (!isCompanySummaryMode) monthRows[monthIdx] = rowState.copy(collectionText = text)
                                             },
-                                            onNext = { activeCell = ActiveSheetCell.MonthCollection(monthIdx).nextCell() }
+                                            onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.MonthCollection(monthIdx).nextCell() }
                                         )
                                         TapToEditNumericCell(
-                                            isActive = activeCell == ActiveSheetCell.MonthActualColl(monthIdx),
+                                            isActive = !isCompanySummaryMode && activeCell == ActiveSheetCell.MonthActualColl(monthIdx),
                                             value = rowState.actualCollText,
                                             modifier = Modifier.weight(columnWeights[6]),
                                             rowHeight = tableRowHeight,
                                             scale = s,
                                             textColor = SheetBlueValue,
-                                            onActivate = { activeCell = ActiveSheetCell.MonthActualColl(monthIdx) },
+                                            onActivate = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.MonthActualColl(monthIdx) },
                                             onValueChange = { text ->
-                                                monthRows[monthIdx] = rowState.copy(actualCollText = text)
+                                                if (!isCompanySummaryMode) monthRows[monthIdx] = rowState.copy(actualCollText = text)
                                             },
-                                            onNext = { activeCell = ActiveSheetCell.MonthActualColl(monthIdx).nextCell() }
+                                            onNext = { if (!isCompanySummaryMode) activeCell = ActiveSheetCell.MonthActualColl(monthIdx).nextCell() }
                                         )
                                         StaticTableCell(
                                             text = entry.collectionPercent?.let { "${TargetSheetPdfGenerator.formatOneDec(it)}%" } ?: "",
@@ -1388,12 +1455,12 @@ private fun TapToEditInfoCell(
     ) {
         Text(
             text = label,
-            fontSize = (9.5f * scale).sp,
-            lineHeight = (11.5f * scale).sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = (12.4f * scale).sp,
+            lineHeight = (15.0f * scale).sp,
+            fontWeight = FontWeight.ExtraBold,
             color = SheetDarkText,
             maxLines = 2,
-            modifier = Modifier.width((58f * scale).dp)
+            modifier = Modifier.width((64f * scale).dp)
         )
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (isActive) {
@@ -1412,7 +1479,7 @@ private fun TapToEditInfoCell(
                     keyboardActions = KeyboardActions(onNext = { onNext() }),
                     textStyle = TextStyle(
                         color = SheetDarkText,
-                        fontSize = (11.2f * scale).sp,
+                        fontSize = (14.6f * scale).sp,
                         fontWeight = FontWeight.ExtraBold
                     ),
                     cursorBrush = SolidColor(BrandCrimson),
@@ -1423,9 +1490,9 @@ private fun TapToEditInfoCell(
             } else {
                 Text(
                     text = value.ifEmpty { placeholder },
-                    color = if (value.isEmpty()) Color(0xFF64748B) else SheetDarkText,
-                    fontSize = (11.2f * scale).sp,
-                    lineHeight = (13.8f * scale).sp,
+                    color = if (value.isEmpty()) Color(0xFF475569) else SheetDarkText,
+                    fontSize = (14.6f * scale).sp,
+                    lineHeight = (17.9f * scale).sp,
                     fontWeight = if (value.isEmpty()) FontWeight.SemiBold else FontWeight.ExtraBold,
                     maxLines = 3
                 )
@@ -1435,9 +1502,9 @@ private fun TapToEditInfoCell(
             Spacer(modifier = Modifier.width((3f * scale).dp))
             Text(
                 text = suffix,
-                fontSize = (9.5f * scale).sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF334155),
+                fontSize = (12.4f * scale).sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF1E293B),
                 maxLines = 1
             )
         }
@@ -1462,17 +1529,17 @@ private fun ReadOnlyInfoCell(
     ) {
         Text(
             text = label,
-            fontSize = (9.5f * scale).sp,
-            lineHeight = (11.5f * scale).sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = (12.4f * scale).sp,
+            lineHeight = (15.0f * scale).sp,
+            fontWeight = FontWeight.ExtraBold,
             color = SheetDarkText,
             maxLines = 2,
-            modifier = Modifier.width((58f * scale).dp)
+            modifier = Modifier.width((64f * scale).dp)
         )
         Text(
             text = value,
-            fontSize = (11.2f * scale).sp,
-            lineHeight = (13.8f * scale).sp,
+            fontSize = (14.6f * scale).sp,
+            lineHeight = (17.9f * scale).sp,
             fontWeight = FontWeight.ExtraBold,
             color = BrandCrimsonDark,
             maxLines = 2
@@ -1523,7 +1590,7 @@ private fun TapToEditNumericCell(
                 keyboardActions = KeyboardActions(onNext = { onNext() }),
                 textStyle = TextStyle(
                     color = textColor,
-                    fontSize = (12.5f * scale).sp,
+                    fontSize = (16.2f * scale).sp,
                     fontWeight = FontWeight.ExtraBold,
                     textAlign = TextAlign.Center
                 ),
@@ -1533,14 +1600,13 @@ private fun TapToEditNumericCell(
                     .focusRequester(focusRequester)
             )
         } else {
-            Text(
+            AutoFitSingleLineText(
                 text = value.ifEmpty { "0.00" },
-                color = if (value.isEmpty()) Color(0xFF64748B) else textColor,
-                fontSize = if (value.isEmpty()) (10.5f * scale).sp else (11.5f * scale).sp,
+                color = if (value.isEmpty()) Color(0xFF475569) else textColor,
+                maxFontSize = if (value.isEmpty()) (13.6f * scale).sp else (15.0f * scale).sp,
+                minFontSize = (8.8f * scale).sp,
                 fontWeight = if (value.isEmpty()) FontWeight.SemiBold else FontWeight.ExtraBold,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1574,8 +1640,8 @@ private fun StaticTableCell(
         Text(
             text = text,
             color = textColor,
-            fontSize = (baseFontSize * scale).sp,
-            lineHeight = ((baseFontSize + 2f) * scale).sp,
+            fontSize = (baseFontSize * 1.30f * scale).sp,
+            lineHeight = (((baseFontSize + 2f) * 1.30f) * scale).sp,
             fontWeight = fontWeight,
             textAlign = TextAlign.Center,
             maxLines = 2,

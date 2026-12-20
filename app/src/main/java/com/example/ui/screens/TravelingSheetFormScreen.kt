@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,49 +8,50 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.List
 import com.example.ui.icons.CalendarMonth
 import androidx.compose.material.icons.outlined.Person
-import com.example.ui.icons.PictureAsPdf
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
-import com.example.ui.icons.Save
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -74,6 +73,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -81,29 +81,34 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.DesignationCatalog
+import com.example.data.OperationsAccessHelper
 import com.example.data.TravelingDayEntry
 import com.example.data.TravelingSheetRecord
 import com.example.data.UserFormRecord
+import com.example.ui.components.AutoFitSingleLineText
 import com.example.ui.components.FormSheetActiveBg
-import com.example.ui.components.FormSheetBorder
-import com.example.ui.components.FormSheetDarkText
 import com.example.ui.components.FormSheetEditableBg
 import com.example.ui.components.FormSheetMutedHint
-import com.example.ui.components.FormSheetNavy
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.LocalCompanyProfile
 import com.example.ui.components.PdfActionChooserDialog
 import com.example.ui.components.ScaledFormPaperViewport
 import com.example.ui.components.SheetHeaderWithPhoto
 import com.example.ui.components.SheetSectionBanner
 import com.example.ui.components.TapToEditSheetValueCell
+import com.example.ui.components.TopBarFormActions
+import com.example.ui.components.rememberUniversalFilePicker
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.CollectionsEmerald
 import com.example.ui.theme.TargetBlue
@@ -111,12 +116,19 @@ import com.example.util.PhotoStorageHelper
 import com.example.util.TravelingSheetPdfGenerator
 import kotlinx.coroutines.launch
 
-private val TravelRedTotal = Color(0xFFEF4444)
+private val TravelBannerBlue = Color(0xFF1E40AF)
+private val TravelTableHeaderBlue = Color(0xFF1D4ED8)
+private val TravelTotalBarBlue = Color(0xFF1E3A8A)
+private val TravelGridBorder = Color(0xFF94A3B8)
+private val TravelSlateText = Color(0xFF1E293B)
+private val TravelLabelBg = Color(0xFFEFF6FF)
+private val TravelSoftRowBg = Color(0xFFF8FAFC)
+private val TravelRedTotal = Color(0xFFDC2626)
 private val TravelSundayRed = Color(0xFFDC2626)
 
-private const val TRAVEL_BASE_WIDTH_DP = 700f
-private const val TRAVEL_MIN_ZOOM = 0.75f
-private const val TRAVEL_MAX_ZOOM = 2.60f
+private const val TRAVEL_BASE_WIDTH_DP = 750f
+private const val TRAVEL_MIN_ZOOM = 0.45f
+private const val TRAVEL_MAX_ZOOM = 3.50f
 
 private sealed interface ActiveTravelCell {
     data object OfficerName : ActiveTravelCell
@@ -152,7 +164,8 @@ private data class TravelDayRowUi(
     val closingKmText: String,
     val manualKmText: String,
     val amountText: String,
-    val otherText: String
+    val otherText: String,
+    val otherExpenseNote: String = ""
 ) {
     val computedKm: Int
         get() {
@@ -181,12 +194,13 @@ private data class TravelDayRowUi(
             date = date,
             dayName = dayName,
             isSunday = isSunday,
-            route = route,
+            route = com.example.util.RouteTextFormatter.finalizeRoute(route),
             openingKm = openKm,
             closingKm = closeKm,
             manualKm = manualKm,
             amount = computedAmount,
-            otherExpense = computedOther
+            otherExpense = computedOther,
+            otherExpenseNote = otherExpenseNote
         )
     }
 
@@ -201,12 +215,15 @@ private data class TravelDayRowUi(
             closingKmText = if (entry.closingKm == 0) "" else entry.closingKm.toString(),
             manualKmText = entry.manualKm?.toString() ?: "",
             amountText = if (entry.amount == 0.0) "" else TravelingSheetPdfGenerator.formatSimpleNumber(entry.amount),
-            otherText = if (entry.otherExpense == 0.0) "" else TravelingSheetPdfGenerator.formatSimpleNumber(entry.otherExpense)
+            otherText = if (entry.otherExpense == 0.0) "" else TravelingSheetPdfGenerator.formatSimpleNumber(entry.otherExpense),
+            otherExpenseNote = entry.otherExpenseNote
         )
     }
 }
 
 private data class TravelTotalsSummary(
+    val totalOpeningKm: Int,
+    val totalClosingKm: Int,
     val totalKm: Int,
     val totalAmount: Double,
     val totalOther: Double,
@@ -227,12 +244,13 @@ fun TravelingSheetFormScreen(
     isAdmin: Boolean = false,
     users: List<UserFormRecord> = emptyList(),
     allSheets: List<TravelingSheetRecord> = emptyList(),
-    onOpenAllSheets: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onOpenAllSheets: (() -> Unit)? = null,
     onBack: () -> Unit,
     onSave: (TravelingSheetRecord, (Result<String>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val companyLogoPath = LocalCompanyLogoPath.current
+    val companyProfile = LocalCompanyProfile.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val savedMsg = stringResource(R.string.tr_saved_msg)
@@ -241,21 +259,17 @@ fun TravelingSheetFormScreen(
     var currentRecord by remember(initialRecord.id) { mutableStateOf(initialRecord) }
     var showUserDropdown by remember { mutableStateOf(false) }
 
-    val userOptions = remember(isAdmin, defaultOfficerName, users) {
+    val userOptions = remember(isAdmin, users) {
         if (!isAdmin) {
             emptyList()
         } else {
             val deduped = linkedMapOf<String, TravelingUserOption>()
             users.forEach { u ->
+                val isExcludedUser = OperationsAccessHelper.isExcludedFromReports(u)
                 val cleanName = u.fullName.trim()
-                if (cleanName.isNotEmpty()) {
+                if (!isExcludedUser && cleanName.isNotEmpty()) {
                     val key = cleanName.lowercase()
-                    val isOwnerUser = u.isOwnerAdmin || DesignationCatalog.isOwnerDesignation(u.designation)
-                    val cleanDesignation = if (isOwnerUser) {
-                        DesignationCatalog.OWNER
-                    } else {
-                        u.designation.ifBlank { u.systemRole }
-                    }
+                    val cleanDesignation = u.designation.ifBlank { u.systemRole }
                     if (!deduped.containsKey(key)) {
                         deduped[key] = TravelingUserOption(
                             userId = u.id,
@@ -265,25 +279,7 @@ fun TravelingSheetFormScreen(
                     }
                 }
             }
-            val ownerName = defaultOfficerName.trim().ifBlank { DesignationCatalog.OWNER }
-            val hasOwnerInUsers = deduped.values.any {
-                DesignationCatalog.isOwnerDesignation(it.designation)
-            }
-            if (!hasOwnerInUsers && !deduped.containsKey(ownerName.lowercase())) {
-                val combined = mutableListOf(
-                    TravelingUserOption(
-                        userId = "",
-                        fullName = ownerName,
-                        designation = DesignationCatalog.OWNER
-                    )
-                )
-                combined.addAll(deduped.values)
-                combined
-            } else {
-                deduped.values.sortedByDescending {
-                    DesignationCatalog.isOwnerDesignation(it.designation)
-                }
-            }
+            deduped.values.toList()
         }
     }
 
@@ -293,6 +289,13 @@ fun TravelingSheetFormScreen(
     var showMonthMenu by remember { mutableStateOf(false) }
     var showPdfChooser by remember { mutableStateOf(false) }
     var userZoom by rememberSaveable { mutableFloatStateOf(1.0f) }
+    var detailOtherExpenseIdx by remember { mutableStateOf<Int?>(null) }
+    var detailOtherNoteDraft by remember { mutableStateOf("") }
+
+    BackHandler {
+        activeCell = null
+        onBack()
+    }
 
     var officerName by rememberSaveable(selectionVersion, initialRecord.id) {
         mutableStateOf(currentRecord.officerName.ifBlank { defaultOfficerName })
@@ -331,15 +334,21 @@ fun TravelingSheetFormScreen(
 
     val totals by remember {
         derivedStateOf {
+            var openingSum = 0
+            var closingSum = 0
             var kmSum = 0
             var amtSum = 0.0
             var otherSum = 0.0
             for (row in dayRows) {
+                openingSum += row.openingKmText.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                closingSum += row.closingKmText.toIntOrNull()?.coerceAtLeast(0) ?: 0
                 kmSum += row.computedKm
                 amtSum += row.computedAmount
                 otherSum += row.computedOther
             }
             TravelTotalsSummary(
+                totalOpeningKm = openingSum,
+                totalClosingKm = closingSum,
                 totalKm = kmSum,
                 totalAmount = amtSum,
                 totalOther = otherSum,
@@ -348,16 +357,17 @@ fun TravelingSheetFormScreen(
         }
     }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+    val photoPicker = rememberUniversalFilePicker(
+        title = "Upload Travel Photo / Bill / File",
+        subtitle = "Capture live via Camera or pick from Gallery, WhatsApp files, Downloads, or any format.",
+        currentPhotoPath = photoPath,
+        onRemovePhoto = { photoPath = "" }
     ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                try {
-                    photoPath = PhotoStorageHelper.savePickedPhoto(context, uri, "travel")
-                } catch (_: Exception) {
-                    snackbarHostState.showSnackbar("Failed to load photo")
-                }
+        scope.launch {
+            try {
+                photoPath = PhotoStorageHelper.savePickedPhoto(context, uri, "travel")
+            } catch (_: Exception) {
+                snackbarHostState.showSnackbar("Failed to load photo or file")
             }
         }
     }
@@ -395,7 +405,8 @@ fun TravelingSheetFormScreen(
                 val (_, savedAt) = TravelingSheetPdfGenerator.downloadPdf(
                     context = context,
                     record = buildRecord(),
-                    logoPath = companyLogoPath
+                    logoPath = companyLogoPath,
+                    companyProfile = companyProfile
                 )
                 snackbarHostState.showSnackbar("PDF saved to $savedAt")
             } catch (e: Exception) {
@@ -411,7 +422,8 @@ fun TravelingSheetFormScreen(
                 TravelingSheetPdfGenerator.generateAndSharePdf(
                     context = context,
                     record = buildRecord(),
-                    logoPath = companyLogoPath
+                    logoPath = companyLogoPath,
+                    companyProfile = companyProfile
                 )
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF export failed")
@@ -420,10 +432,38 @@ fun TravelingSheetFormScreen(
     }
 
     val horizontalScroll = rememberScrollState()
-    // Proportional base column weights summing to ~676dp inside 700dp paper (minus 24dp horizontal padding)
-    val baseColWidths = remember {
-        listOf(78f, 44f, 186f, 64f, 64f, 44f, 62f, 66f, 68f)
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val longestRouteText by remember {
+        derivedStateOf {
+            dayRows.maxByOrNull { it.route.length }?.route.orEmpty()
+        }
     }
+    val dynamicRouteWidthDp = remember(longestRouteText, density, textMeasurer) {
+        if (longestRouteText.isBlank()) {
+            320f
+        } else {
+            val measuredPx = textMeasurer.measure(
+                text = longestRouteText,
+                style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.ExtraBold),
+                maxLines = 1,
+                softWrap = false
+            ).size.width
+            val measuredDp = with(density) { measuredPx.toDp().value }
+            (measuredDp + 36f).coerceIn(320f, 980f)
+        }
+    }
+    // Doubled column widths while keeping fitWidthDp = TRAVEL_BASE_WIDTH_DP (750f) so rendered text truly doubles on mobile with horizontal scroll
+    val baseColWidths = remember(dynamicRouteWidthDp) {
+        listOf(148f, 88f, dynamicRouteWidthDp, 138f, 138f, 82f, 118f, 160f, 134f)
+    }
+    val totalPaperWidthDp = remember(baseColWidths) { baseColWidths.sum() }
+
+    val rawShortMonth = TravelingSheetRecord.MONTH_NAMES.getOrNull(monthNumber - 1)?.take(3) ?: "DEC"
+    val shortMonthName = rawShortMonth.lowercase(java.util.Locale.US)
+        .replaceFirstChar { it.titlecase(java.util.Locale.US) }
+    val shortYearTwoDigits = (yearNumber % 100).toString().padStart(2, '0')
+    val compactMonthBadge = "$shortMonthName $shortYearTwoDigits"
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -431,13 +471,16 @@ fun TravelingSheetFormScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
+            ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
-                            .padding(horizontal = 6.dp),
+                            .height(56.dp)
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -449,43 +492,31 @@ fun TravelingSheetFormScreen(
                                 contentDescription = stringResource(R.string.cd_back)
                             )
                         }
-                        Text(
+                        AutoFitSingleLineText(
                             text = stringResource(R.string.module_traveling),
-                            style = MaterialTheme.typography.titleLarge,
+                            maxFontSize = 17.sp,
+                            minFontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                            textModifier = Modifier.testTag("tr_topbar_title")
                         )
                         Box {
-                            Surface(
+                            IconButton(
                                 onClick = { showMonthMenu = true },
-                                shape = RoundedCornerShape(99.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                modifier = Modifier.testTag("tr_month_selector_pill")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CalendarMonth,
-                                        contentDescription = null,
-                                        tint = BrandCrimson,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = monthYearLabel,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.CalendarMonth,
+                                    contentDescription = "Select month",
+                                    tint = BrandCrimson,
+                                    modifier = Modifier.size(21.dp)
+                                )
                             }
                             DropdownMenu(
                                 expanded = showMonthMenu,
-                                onDismissRequest = { showMonthMenu = false }
+                                onDismissRequest = { showMonthMenu = false },
+                                modifier = Modifier.heightIn(max = 340.dp)
                             ) {
                                 TravelingSheetRecord.MONTH_NAMES.forEachIndexed { idx, name ->
                                     val mNum = idx + 1
@@ -504,63 +535,79 @@ fun TravelingSheetFormScreen(
                                 }
                             }
                         }
-                        IconButton(
-                            onClick = { showPdfChooser = true },
-                            modifier = Modifier.testTag("tr_form_share_pdf_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PictureAsPdf,
-                                contentDescription = stringResource(R.string.tr_share_pdf),
-                                tint = TargetBlue
-                            )
-                        }
-                        if (isAdmin && onOpenAllSheets != null) {
-                            IconButton(
-                                onClick = onOpenAllSheets,
-                                modifier = Modifier.testTag("tr_all_sheets_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.List,
-                                    contentDescription = stringResource(R.string.ts_all_sheets_btn),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
+                        TopBarFormActions(
+                            onPdfClick = {
+                                activeCell = null
+                                showPdfChooser = true
+                            },
+                            onSaveClick = {
+                                if (isSaving) return@TopBarFormActions
+                                activeCell = null
+                                val rec = buildRecord()
+                                if (rec.officerName.isBlank()) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Officer Name is required")
+                                    }
+                                    return@TopBarFormActions
+                                }
+                                isSaving = true
+                                onSave(rec) { result ->
+                                    isSaving = false
+                                    result.onSuccess { newId ->
+                                        activeId = newId
+                                        scope.launch { snackbarHostState.showSnackbar(savedMsg) }
+                                    }.onFailure { err ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to save")
+                                        }
+                                    }
+                                }
+                            },
+                            isSaving = isSaving,
+                            pdfTestTag = "tr_form_share_pdf_button",
+                            saveTestTag = "tr_save_button",
+                            iconOnlyPdf = true,
+                            iconOnlySave = true,
+                            animateSaveIcon = true
+                        )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    if (isAdmin && userOptions.isNotEmpty()) {
-                        val selectedOption = userOptions.firstOrNull { opt ->
-                            (currentRecord.userId.isNotBlank() && opt.userId == currentRecord.userId) ||
-                                (currentRecord.userId.isBlank() && opt.userId.isBlank() &&
-                                    (currentRecord.officerName.isBlank() || currentRecord.officerName.equals(opt.fullName, ignoreCase = true)))
-                        } ?: userOptions.firstOrNull { opt ->
-                            opt.fullName.equals(officerName, ignoreCase = true)
-                        } ?: userOptions.first()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isAdmin && userOptions.isNotEmpty()) {
+                            val selectedOption = userOptions.firstOrNull { opt ->
+                                (currentRecord.userId.isNotBlank() && opt.userId == currentRecord.userId) ||
+                                    (currentRecord.userId.isBlank() && opt.userId.isBlank() &&
+                                        (currentRecord.officerName.isBlank() || currentRecord.officerName.equals(opt.fullName, ignoreCase = true)))
+                            } ?: userOptions.firstOrNull { opt ->
+                                opt.fullName.equals(officerName, ignoreCase = true)
+                            } ?: userOptions.first()
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box {
+                            Box(modifier = Modifier.weight(1f)) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = TargetBlue.copy(alpha = 0.09f),
-                                    border = BorderStroke(1.dp, TargetBlue.copy(alpha = 0.35f)),
+                                    color = TargetBlue.copy(alpha = 0.08f),
+                                    border = BorderStroke(0.8.dp, TargetBlue.copy(alpha = 0.35f)),
                                     modifier = Modifier
-                                        .widthIn(min = 140.dp, max = 340.dp)
+                                        .fillMaxWidth()
                                         .heightIn(min = 38.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable { showUserDropdown = true }
                                         .testTag("tr_user_dropdown_selector")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Person,
@@ -570,12 +617,13 @@ fun TravelingSheetFormScreen(
                                         )
                                         Text(
                                             text = selectedOption.fullName,
-                                            fontSize = 12.sp,
+                                            fontSize = 13.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = TravelSlateText,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
+                                            modifier = Modifier.weight(1f)
                                         )
                                         Icon(
                                             imageVector = Icons.Rounded.ArrowDropDown,
@@ -588,39 +636,36 @@ fun TravelingSheetFormScreen(
 
                                 DropdownMenu(
                                     expanded = showUserDropdown,
-                                    onDismissRequest = { showUserDropdown = false }
+                                    onDismissRequest = { showUserDropdown = false },
+                                    modifier = Modifier
+                                        .widthIn(min = 240.dp, max = 360.dp)
+                                        .heightIn(max = 360.dp)
                                 ) {
                                     userOptions.forEach { option ->
                                         val isSelected = option.userId == selectedOption.userId &&
                                             option.fullName.equals(selectedOption.fullName, ignoreCase = true)
                                         DropdownMenuItem(
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                             text = {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = option.fullName,
-                                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                                            fontSize = 13.sp,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = option.designation,
-                                                            fontSize = 11.sp,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
+                                                    Text(
+                                                        text = "${option.fullName} (${option.designation})",
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                                                        color = TravelSlateText,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
                                                     if (isSelected) {
                                                         Icon(
                                                             imageVector = Icons.Rounded.Check,
                                                             contentDescription = null,
                                                             tint = TargetBlue,
-                                                            modifier = Modifier.size(18.dp)
+                                                            modifier = Modifier.size(14.dp)
                                                         )
                                                     }
                                                 }
@@ -650,92 +695,128 @@ fun TravelingSheetFormScreen(
                                     }
                                 }
                             }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(modifier = Modifier.navigationBarsPadding()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { showPdfChooser = true },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.2.dp, TargetBlue),
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.PictureAsPdf,
-                                contentDescription = null,
-                                tint = TargetBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                        } else {
                             Text(
-                                text = stringResource(R.string.tr_share_pdf),
-                                color = TargetBlue,
-                                fontWeight = FontWeight.Bold
+                                text = officerName.ifBlank { defaultOfficerName.ifBlank { "Officer" } },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TravelSlateText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Button(
-                            onClick = {
-                                activeCell = null
-                                val rec = buildRecord()
-                                if (rec.officerName.isBlank()) {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Officer Name is required")
-                                    }
-                                    return@Button
-                                }
-                                isSaving = true
-                                onSave(rec) { result ->
-                                    isSaving = false
-                                    result.onSuccess { newId ->
-                                        activeId = newId
-                                        scope.launch { snackbarHostState.showSnackbar(savedMsg) }
-                                    }.onFailure { err ->
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to save")
+                        Text(
+                            text = compactMonthBadge,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = BrandCrimson,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .clickable { showMonthMenu = true }
+                        )
+                    }
+                    val kmAudit by remember {
+                        derivedStateOf {
+                            com.example.data.TravelingAnomalyVerifier.verify(dayRows.map { it.toEntry() })
+                        }
+                    }
+                    var showAuditDialog by remember { mutableStateOf(false) }
+                    if (showAuditDialog) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { showAuditDialog = false },
+                            title = {
+                                Text(
+                                    text = if (kmAudit.needsTargetedApproval) "KM Anomaly Audit (${kmAudit.flaggedDaysCount} Flagged)" else "Monthly KM Verification",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (kmAudit.needsTargetedApproval) BrandCrimson else Color(0xFF065F46)
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Active Days: ${kmAudit.totalActiveDays} • Normal (Auto): ${kmAudit.normalDaysCount} • Flagged: ${kmAudit.flaggedDaysCount}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Total KM: ${kmAudit.totalKm} • Total Expense: ₹${kmAudit.totalExpense.toInt()}",
+                                        fontSize = 12.sp
+                                    )
+                                    if (kmAudit.anomalies.isEmpty()) {
+                                        Text(
+                                            text = "All KM readings are continuous and normal. Ready for monthly review.",
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF065F46),
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    } else {
+                                        HorizontalDivider()
+                                        kmAudit.anomalies.take(8).forEach { flag ->
+                                            Text(
+                                                text = "• [${flag.type.label}] ${flag.message}",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = BrandCrimson
+                                            )
                                         }
+                                        Text(
+                                            text = "Targeted approval required by Admin / SM / ASM for flagged dates only.",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             },
-                            enabled = !isSaving,
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("tr_save_button")
-                        ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            } else {
-                                Icon(Icons.Rounded.Save, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = stringResource(R.string.tr_save), fontWeight = FontWeight.Bold)
+                            confirmButton = {
+                                TextButton(onClick = { showAuditDialog = false }) { Text("Close", fontWeight = FontWeight.ExtraBold) }
                             }
+                        )
+                    }
+                    if (kmAudit.totalActiveDays > 0) {
+                        val stripBg = if (kmAudit.needsTargetedApproval) Color(0xFFFEF2F2) else Color(0xFFECFDF5)
+                        val stripFg = if (kmAudit.needsTargetedApproval) BrandCrimson else Color(0xFF065F46)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(stripBg)
+                                .clickable { showAuditDialog = true }
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .testTag("traveling_km_audit_banner"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (kmAudit.needsTargetedApproval) {
+                                    "⚠ ${kmAudit.flaggedDaysCount} KM Anomaly • Tap to Review"
+                                } else {
+                                    "✓ ${kmAudit.normalDaysCount} Normal Days Verified (${kmAudit.totalKm} KM)"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = stripFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Details",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = stripFg
+                            )
                         }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
     ) { innerPadding ->
         ScaledFormPaperViewport(
-            baseWidthDp = TRAVEL_BASE_WIDTH_DP,
+            baseWidthDp = totalPaperWidthDp,
+            fitWidthDp = TRAVEL_BASE_WIDTH_DP,
             userZoom = userZoom,
             minZoom = TRAVEL_MIN_ZOOM,
             maxZoom = TRAVEL_MAX_ZOOM,
@@ -745,143 +826,145 @@ fun TravelingSheetFormScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) { s, sdp, ssp ->
-            val colWidths = remember(s) { baseColWidths.map { sdp(it) } }
+            val colWidths = remember(s, baseColWidths) { baseColWidths.map { sdp(it) } }
             val borderW = (0.7f * s).coerceAtLeast(0.5f).dp
-            val rowHeight = sdp(32f)
+            val rowHeight = sdp(52f)
 
             SheetHeaderWithPhoto(
                 showTaglineOrange = false,
                 photoPath = photoPath,
-                photoHintText = "CLICK TO ADD PHOTO",
+                photoHintText = "CAMERA / GALLERY",
                 onPickPhoto = {
-                    photoPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
+                    photoPicker.open()
                 },
                 scale = s
             )
 
             SheetSectionBanner(
                 title = "MONTHLY TRAVEL EXPENSE STATEMENT - ${monthYearLabel.trim().ifEmpty { TravelingSheetRecord.monthTitle(yearNumber, monthNumber) }.uppercase()}",
-                backgroundColor = FormSheetNavy,
+                backgroundColor = TravelBannerBlue,
                 scale = s
             )
 
             Row(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
-                        .width(sdp(88f))
-                        .height(sdp(38f))
-                        .border(borderW, FormSheetBorder)
-                        .background(Color.White)
-                        .padding(horizontal = sdp(5f)),
+                        .width(sdp(158f))
+                        .height(sdp(48f))
+                        .border(borderW, TravelGridBorder)
+                        .background(TravelLabelBg)
+                        .padding(horizontal = sdp(8f)),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    Text(
+                    AutoFitSingleLineText(
                         text = "OFFICER NAME -",
-                        fontSize = ssp(9.4f),
+                        maxFontSize = ssp(15.0f),
+                        minFontSize = ssp(10.0f),
                         fontWeight = FontWeight.ExtraBold,
-                        color = FormSheetDarkText,
-                        maxLines = 1
+                        color = TravelSlateText,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveTravelCell.OfficerName,
                     value = officerName,
                     placeholder = "OFFICER NAME",
-                    height = sdp(38f),
+                    height = sdp(48f),
                     scale = s,
                     maxLines = 1,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveTravelCell.OfficerName },
                     onValueChange = { officerName = it },
                     onNext = { activeCell = ActiveTravelCell.OfficerName.nextCell(dayRows.size) },
-                    modifier = Modifier.weight(1.9f).testTag("tr_officer_input")
+                    modifier = Modifier.weight(1.7f).testTag("tr_officer_input")
                 )
                 Box(
                     modifier = Modifier
-                        .width(sdp(78f))
-                        .height(sdp(38f))
-                        .border(borderW, FormSheetBorder)
-                        .background(Color.White)
-                        .padding(horizontal = sdp(5f)),
+                        .width(sdp(146f))
+                        .height(sdp(48f))
+                        .border(borderW, TravelGridBorder)
+                        .background(TravelLabelBg)
+                        .padding(horizontal = sdp(8f)),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    Text(
+                    AutoFitSingleLineText(
                         text = "DESIGNATION -",
-                        fontSize = ssp(9.0f),
+                        maxFontSize = ssp(15.0f),
+                        minFontSize = ssp(10.0f),
                         fontWeight = FontWeight.ExtraBold,
-                        color = FormSheetDarkText,
-                        maxLines = 1
+                        color = TravelSlateText,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveTravelCell.Designation,
                     value = designation,
                     placeholder = "ASM",
-                    height = sdp(38f),
+                    height = sdp(48f),
                     scale = s,
                     maxLines = 1,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveTravelCell.Designation },
                     onValueChange = { designation = it },
                     onNext = { activeCell = ActiveTravelCell.Designation.nextCell(dayRows.size) },
-                    modifier = Modifier.width(sdp(72f))
+                    modifier = Modifier.width(sdp(136f))
                 )
                 Box(
                     modifier = Modifier
-                        .width(sdp(46f))
-                        .height(sdp(38f))
-                        .border(borderW, FormSheetBorder)
-                        .background(Color.White)
-                        .padding(horizontal = sdp(5f)),
+                        .width(sdp(80f))
+                        .height(sdp(48f))
+                        .border(borderW, TravelGridBorder)
+                        .background(TravelLabelBg)
+                        .padding(horizontal = sdp(8f)),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    Text(
+                    AutoFitSingleLineText(
                         text = "DATE -",
-                        fontSize = ssp(9.4f),
+                        maxFontSize = ssp(15.0f),
+                        minFontSize = ssp(10.0f),
                         fontWeight = FontWeight.ExtraBold,
-                        color = FormSheetDarkText,
-                        maxLines = 1
+                        color = TravelSlateText,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveTravelCell.MonthLabel,
                     value = monthYearLabel,
                     placeholder = "DECEMBER 2026",
-                    height = sdp(38f),
+                    height = sdp(48f),
                     scale = s,
                     maxLines = 1,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveTravelCell.MonthLabel },
                     onValueChange = { monthYearLabel = it },
                     onNext = { activeCell = ActiveTravelCell.MonthLabel.nextCell(dayRows.size) },
-                    modifier = Modifier.width(sdp(108f))
+                    modifier = Modifier.width(sdp(210f))
                 )
             }
 
-            // Table Header
+            // Table Header — professional cobalt blue & strictly single-line clear labels
             val headers = listOf(
                 "DATE", "DAYS", "ROUTE", "OPENING KM",
                 "CLOSING KM", "KM", "AMOUNT", "OTHER EXPENSE", "SUBTOTAL"
             )
-            Row(modifier = Modifier.background(FormSheetNavy)) {
+            Row(modifier = Modifier.background(TravelTableHeaderBlue)) {
                 headers.forEachIndexed { idx, title ->
                     Box(
                         modifier = Modifier
                             .width(colWidths[idx])
-                            .height(sdp(32f))
-                            .border((0.6f * s).coerceAtLeast(0.4f).dp, FormSheetBorder)
-                            .padding(horizontal = sdp(3f)),
+                            .height(sdp(48f))
+                            .border((0.8f * s).coerceAtLeast(0.6f).dp, TravelGridBorder)
+                            .padding(horizontal = sdp(5f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
+                        AutoFitSingleLineText(
                             text = title,
                             color = Color.White,
-                            fontSize = ssp(8.8f),
-                            lineHeight = ssp(10.5f),
+                            maxFontSize = ssp(15.5f),
+                            minFontSize = ssp(10.5f),
                             fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -891,24 +974,31 @@ fun TravelingSheetFormScreen(
             dayRows.forEachIndexed { idx, row ->
                 key(row.dayOfMonth) {
                     val computedKm = row.computedKm
-                    Row(modifier = Modifier.background(Color.White)) {
+                    val rowBg = if (idx % 2 == 1) TravelSoftRowBg else Color.White
+                    Row(
+                        modifier = Modifier
+                            .background(rowBg)
+                            .height(IntrinsicSize.Min)
+                    ) {
                         StaticTravelCell(
                             text = row.date,
                             width = colWidths[0],
                             height = rowHeight,
-                            fontSize = ssp(9.5f),
+                            fontSize = ssp(17.5f),
                             borderWidth = borderW,
-                            textColor = FormSheetDarkText,
-                            fontWeight = FontWeight.Bold
+                            textColor = TravelSlateText,
+                            fontWeight = FontWeight.Bold,
+                            bg = rowBg
                         )
                         StaticTravelCell(
                             text = row.dayName,
                             width = colWidths[1],
                             height = rowHeight,
-                            fontSize = ssp(9.5f),
+                            fontSize = ssp(17.5f),
                             borderWidth = borderW,
-                            textColor = if (row.isSunday) TravelSundayRed else FormSheetDarkText,
-                            fontWeight = FontWeight.ExtraBold
+                            textColor = if (row.isSunday) TravelSundayRed else TravelSlateText,
+                            fontWeight = FontWeight.ExtraBold,
+                            bg = rowBg
                         )
                         TravelEditableCell(
                             isActive = activeCell == ActiveTravelCell.Route(idx),
@@ -916,15 +1006,26 @@ fun TravelingSheetFormScreen(
                             placeholder = "",
                             width = colWidths[2],
                             height = rowHeight,
-                            fontSize = ssp(9.8f),
+                            fontSize = ssp(18.5f),
                             scale = s,
                             textAlign = TextAlign.Start,
-                            textColor = FormSheetDarkText,
+                            textColor = TravelSlateText,
                             keyboardType = KeyboardType.Text,
-                            capitalization = KeyboardCapitalization.Characters,
+                            capitalization = KeyboardCapitalization.Words,
+                            singleLine = false,
                             onActivate = { activeCell = ActiveTravelCell.Route(idx) },
-                            onValueChange = { txt -> dayRows[idx] = row.copy(route = txt) },
-                            onNext = { activeCell = ActiveTravelCell.Route(idx).nextCell(dayRows.size) }
+                            onValueChange = { txt ->
+                                val formatted = com.example.util.RouteTextFormatter.onRouteChanged(
+                                    previous = row.route,
+                                    updated = txt
+                                )
+                                dayRows[idx] = row.copy(route = formatted)
+                            },
+                            onNext = {
+                                val finalized = com.example.util.RouteTextFormatter.finalizeRoute(row.route)
+                                dayRows[idx] = row.copy(route = finalized)
+                                activeCell = ActiveTravelCell.Route(idx).nextCell(dayRows.size)
+                            }
                         )
                         TravelEditableCell(
                             isActive = activeCell == ActiveTravelCell.OpeningKm(idx),
@@ -932,10 +1033,10 @@ fun TravelingSheetFormScreen(
                             placeholder = "0",
                             width = colWidths[3],
                             height = rowHeight,
-                            fontSize = ssp(9.8f),
+                            fontSize = ssp(18.0f),
                             scale = s,
                             textAlign = TextAlign.Center,
-                            textColor = FormSheetDarkText,
+                            textColor = TravelSlateText,
                             keyboardType = KeyboardType.Number,
                             capitalization = KeyboardCapitalization.None,
                             onActivate = { activeCell = ActiveTravelCell.OpeningKm(idx) },
@@ -950,10 +1051,10 @@ fun TravelingSheetFormScreen(
                             placeholder = "0",
                             width = colWidths[4],
                             height = rowHeight,
-                            fontSize = ssp(9.8f),
+                            fontSize = ssp(18.0f),
                             scale = s,
                             textAlign = TextAlign.Center,
-                            textColor = FormSheetDarkText,
+                            textColor = TravelSlateText,
                             keyboardType = KeyboardType.Number,
                             capitalization = KeyboardCapitalization.None,
                             onActivate = { activeCell = ActiveTravelCell.ClosingKm(idx) },
@@ -975,7 +1076,7 @@ fun TravelingSheetFormScreen(
                             placeholder = "0",
                             width = colWidths[5],
                             height = rowHeight,
-                            fontSize = ssp(9.8f),
+                            fontSize = ssp(18.0f),
                             scale = s,
                             textAlign = TextAlign.Center,
                             textColor = TargetBlue,
@@ -998,10 +1099,10 @@ fun TravelingSheetFormScreen(
                             placeholder = "0",
                             width = colWidths[6],
                             height = rowHeight,
-                            fontSize = ssp(9.8f),
+                            fontSize = ssp(18.0f),
                             scale = s,
                             textAlign = TextAlign.Center,
-                            textColor = FormSheetDarkText,
+                            textColor = TravelSlateText,
                             keyboardType = KeyboardType.Decimal,
                             capitalization = KeyboardCapitalization.None,
                             onActivate = { activeCell = ActiveTravelCell.Amount(idx) },
@@ -1014,13 +1115,22 @@ fun TravelingSheetFormScreen(
                             placeholder = "0",
                             width = colWidths[7],
                             height = rowHeight,
-                            fontSize = ssp(9.8f),
+                            fontSize = ssp(18.0f),
                             scale = s,
                             textAlign = TextAlign.Center,
-                            textColor = FormSheetDarkText,
+                            textColor = if (row.otherExpenseNote.isNotBlank()) TargetBlue else TravelSlateText,
                             keyboardType = KeyboardType.Decimal,
                             capitalization = KeyboardCapitalization.None,
-                            onActivate = { activeCell = ActiveTravelCell.OtherExpense(idx) },
+                            cellModifier = Modifier.testTag("tr_other_expense_cell_$idx"),
+                            onActivate = {
+                                if (row.computedOther > 0.0 || row.otherExpenseNote.isNotBlank()) {
+                                    activeCell = null
+                                    detailOtherNoteDraft = row.otherExpenseNote
+                                    detailOtherExpenseIdx = idx
+                                } else {
+                                    activeCell = ActiveTravelCell.OtherExpense(idx)
+                                }
+                            },
                             onValueChange = { txt -> dayRows[idx] = row.copy(otherText = filterMoneyInput(txt)) },
                             onNext = { activeCell = ActiveTravelCell.OtherExpense(idx).nextCell(dayRows.size) }
                         )
@@ -1028,59 +1138,79 @@ fun TravelingSheetFormScreen(
                             text = TravelingSheetPdfGenerator.formatMoney(row.computedSubtotal),
                             width = colWidths[8],
                             height = rowHeight,
-                            fontSize = ssp(9.5f),
+                            fontSize = ssp(17.5f),
                             borderWidth = borderW,
                             textColor = CollectionsEmerald,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            bg = rowBg
                         )
                     }
                 }
             }
 
-            // TOTAL row matching PDF
-            Row(modifier = Modifier.background(FormSheetNavy)) {
+            // TOTAL row with corporate blue bar
+            Row(modifier = Modifier.background(TravelTotalBarBlue)) {
                 Box(
                     modifier = Modifier
                         .width(colWidths[0] + colWidths[1] + colWidths[2])
-                        .height(sdp(34f))
-                        .border(borderW, FormSheetBorder),
+                        .height(sdp(52f))
+                        .border(borderW, TravelGridBorder),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "TOTAL",
                         color = Color.White,
-                        fontSize = ssp(10f),
-                        fontWeight = FontWeight.ExtraBold
+                        fontSize = ssp(18.5f),
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
                     )
                 }
-                StaticTravelCell("-", colWidths[3], sdp(34f), ssp(9.8f), borderW, Color.White, FontWeight.Bold, bg = FormSheetNavy)
-                StaticTravelCell("-", colWidths[4], sdp(34f), ssp(9.8f), borderW, Color.White, FontWeight.Bold, bg = FormSheetNavy)
-                StaticTravelCell(totals.totalKm.toString(), colWidths[5], sdp(34f), ssp(9.8f), borderW, Color.White, FontWeight.ExtraBold, bg = FormSheetNavy)
                 StaticTravelCell(
-                    TravelingSheetPdfGenerator.formatMoney(totals.totalAmount),
-                    colWidths[6],
-                    sdp(34f),
-                    ssp(9.8f),
+                    totals.totalOpeningKm.toString(),
+                    colWidths[3],
+                    sdp(52f),
+                    ssp(18.0f),
                     borderW,
                     Color.White,
                     FontWeight.ExtraBold,
-                    bg = FormSheetNavy
+                    bg = TravelTotalBarBlue
+                )
+                StaticTravelCell(
+                    totals.totalClosingKm.toString(),
+                    colWidths[4],
+                    sdp(52f),
+                    ssp(18.0f),
+                    borderW,
+                    Color.White,
+                    FontWeight.ExtraBold,
+                    bg = TravelTotalBarBlue
+                )
+                StaticTravelCell(totals.totalKm.toString(), colWidths[5], sdp(52f), ssp(18.0f), borderW, Color.White, FontWeight.ExtraBold, bg = TravelTotalBarBlue)
+                StaticTravelCell(
+                    TravelingSheetPdfGenerator.formatMoney(totals.totalAmount),
+                    colWidths[6],
+                    sdp(52f),
+                    ssp(18.0f),
+                    borderW,
+                    Color.White,
+                    FontWeight.ExtraBold,
+                    bg = TravelTotalBarBlue
                 )
                 StaticTravelCell(
                     TravelingSheetPdfGenerator.formatMoney(totals.totalOther),
                     colWidths[7],
-                    sdp(34f),
-                    ssp(9.8f),
+                    sdp(52f),
+                    ssp(18.0f),
                     borderW,
                     Color.White,
                     FontWeight.ExtraBold,
-                    bg = FormSheetNavy
+                    bg = TravelTotalBarBlue
                 )
                 StaticTravelCell(
                     TravelingSheetPdfGenerator.formatMoney(totals.totalExpenses),
                     colWidths[8],
-                    sdp(34f),
-                    ssp(9.8f),
+                    sdp(52f),
+                    ssp(18.0f),
                     borderW,
                     Color.White,
                     FontWeight.ExtraBold,
@@ -1092,44 +1222,56 @@ fun TravelingSheetFormScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFFF8FAFC))
-                    .border(borderW, FormSheetBorder)
-                    .padding(vertical = sdp(10f))
+                    .background(TravelLabelBg)
+                    .border(borderW, TravelGridBorder)
+                    .padding(vertical = sdp(14f))
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
+                    AutoFitSingleLineText(
                         text = "SUBTOTAL",
-                        color = Color(0xFF475569),
-                        fontSize = ssp(9.5f),
-                        fontWeight = FontWeight.ExtraBold
+                        color = TravelBannerBlue,
+                        maxFontSize = ssp(15.0f),
+                        minFontSize = ssp(10.5f),
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(sdp(2f)))
-                    Text(
+                    Spacer(modifier = Modifier.height(sdp(4f)))
+                    AutoFitSingleLineText(
                         text = TravelingSheetPdfGenerator.formatMoney(totals.totalAmount),
-                        color = FormSheetDarkText,
-                        fontSize = ssp(14.5f),
-                        fontWeight = FontWeight.ExtraBold
+                        color = TravelSlateText,
+                        maxFontSize = ssp(22.0f),
+                        minFontSize = ssp(14.0f),
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
+                    AutoFitSingleLineText(
                         text = "TOTAL EXPENSES AMOUNT",
                         color = BrandCrimson,
-                        fontSize = ssp(9.5f),
-                        fontWeight = FontWeight.ExtraBold
+                        maxFontSize = ssp(15.0f),
+                        minFontSize = ssp(10.5f),
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(sdp(2f)))
-                    Text(
+                    Spacer(modifier = Modifier.height(sdp(4f)))
+                    AutoFitSingleLineText(
                         text = TravelingSheetPdfGenerator.formatMoney(totals.totalExpenses),
                         color = BrandCrimson,
-                        fontSize = ssp(14.5f),
-                        fontWeight = FontWeight.ExtraBold
+                        maxFontSize = ssp(22.0f),
+                        minFontSize = ssp(14.0f),
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -1138,56 +1280,62 @@ fun TravelingSheetFormScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(borderW, FormSheetBorder)
+                    .border(borderW, TravelGridBorder)
                     .background(Color.White)
-                    .padding(horizontal = sdp(20f), vertical = sdp(18f)),
+                    .padding(horizontal = sdp(28f), vertical = sdp(24f)),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
+                    AutoFitSingleLineText(
                         text = officerName.trim().uppercase(),
-                        color = FormSheetDarkText,
-                        fontSize = ssp(10.5f),
+                        color = TravelSlateText,
+                        maxFontSize = ssp(16.0f),
+                        minFontSize = ssp(10.5f),
                         fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(sdp(8f)))
-                    HorizontalDivider(thickness = (1.2f * s).coerceAtLeast(0.8f).dp, color = FormSheetDarkText)
-                    Spacer(modifier = Modifier.height(sdp(5f)))
-                    Text(
+                    Spacer(modifier = Modifier.height(sdp(10f)))
+                    HorizontalDivider(thickness = (1.4f * s).coerceAtLeast(1.0f).dp, color = TravelSlateText)
+                    Spacer(modifier = Modifier.height(sdp(6f)))
+                    AutoFitSingleLineText(
                         text = "OFFICER SIGNATURE",
-                        color = FormSheetDarkText,
-                        fontSize = ssp(10f),
+                        color = TravelSlateText,
+                        maxFontSize = ssp(15.0f),
+                        minFontSize = ssp(10.0f),
                         fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Spacer(modifier = Modifier.width(sdp(28f)))
+                Spacer(modifier = Modifier.width(sdp(40f)))
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
+                    AutoFitSingleLineText(
                         text = "DIRECTOR / MD",
-                        color = FormSheetDarkText,
-                        fontSize = ssp(10.5f),
+                        color = TravelSlateText,
+                        maxFontSize = ssp(16.0f),
+                        minFontSize = ssp(10.5f),
                         fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(sdp(8f)))
-                    HorizontalDivider(thickness = (1.2f * s).coerceAtLeast(0.8f).dp, color = FormSheetDarkText)
-                    Spacer(modifier = Modifier.height(sdp(5f)))
-                    Text(
+                    Spacer(modifier = Modifier.height(sdp(10f)))
+                    HorizontalDivider(thickness = (1.4f * s).coerceAtLeast(1.0f).dp, color = TravelSlateText)
+                    Spacer(modifier = Modifier.height(sdp(6f)))
+                    AutoFitSingleLineText(
                         text = "AUTHORIZED SIGNATORY",
-                        color = FormSheetDarkText,
-                        fontSize = ssp(10f),
+                        color = TravelSlateText,
+                        maxFontSize = ssp(15.0f),
+                        minFontSize = ssp(10.0f),
                         fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -1203,6 +1351,109 @@ fun TravelingSheetFormScreen(
             onSharePdf = { sharePdf() },
             onDismiss = { showPdfChooser = false }
         )
+    }
+
+    val targetOtherIdx = detailOtherExpenseIdx
+    if (targetOtherIdx != null && targetOtherIdx in dayRows.indices) {
+        val targetRow = dayRows[targetOtherIdx]
+        Dialog(
+            onDismissRequest = { detailOtherExpenseIdx = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 440.dp)
+                    .testTag("tr_other_expense_detail_dialog")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Other Expense Details",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${targetRow.date} (${targetRow.dayName}) • Amount: ${TravelingSheetPdfGenerator.formatMoney(targetRow.computedOther)}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BrandCrimson
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = TravelLabelBg,
+                        border = BorderStroke(1.dp, TravelGridBorder.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Purpose / Expense Breakdown",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TravelBannerBlue
+                            )
+                            Text(
+                                text = targetRow.otherExpenseNote.ifBlank {
+                                    "General Other Expense (no category note recorded)"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TravelSlateText,
+                                modifier = Modifier.testTag("tr_other_expense_detail_text")
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = detailOtherNoteDraft,
+                        onValueChange = { detailOtherNoteDraft = it },
+                        label = { Text("Update Details (Hidden on Print / PDF)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tr_other_expense_note_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                detailOtherExpenseIdx = null
+                                activeCell = ActiveTravelCell.OtherExpense(targetOtherIdx)
+                            },
+                            modifier = Modifier.testTag("tr_other_expense_edit_amount_button")
+                        ) {
+                            Text("Edit Amount", fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = { detailOtherExpenseIdx = null }) {
+                            Text("Close")
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Button(
+                            onClick = {
+                                dayRows[targetOtherIdx] = targetRow.copy(otherExpenseNote = detailOtherNoteDraft.trim())
+                                detailOtherExpenseIdx = null
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = TargetBlue)
+                        ) {
+                            Text("Save Note", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1220,20 +1471,23 @@ private fun StaticTravelCell(
     Box(
         modifier = Modifier
             .width(width)
-            .height(height)
+            .fillMaxHeight()
+            .heightIn(min = height)
             .background(bg)
-            .border(borderWidth, FormSheetBorder)
-            .padding(horizontal = 3.dp),
+            .border(borderWidth, TravelGridBorder)
+            .padding(horizontal = 6.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             color = textColor,
             fontSize = fontSize,
+            lineHeight = (fontSize.value * 1.18f).sp,
             fontWeight = fontWeight,
+            textAlign = TextAlign.Center,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            softWrap = false,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
@@ -1253,19 +1507,22 @@ private fun TravelEditableCell(
     capitalization: KeyboardCapitalization,
     onActivate: () -> Unit,
     onValueChange: (String) -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    cellModifier: Modifier = Modifier,
+    singleLine: Boolean = true
 ) {
     Box(
-        modifier = Modifier
+        modifier = cellModifier
             .width(width)
-            .height(height)
+            .fillMaxHeight()
+            .heightIn(min = height)
             .background(if (isActive) FormSheetActiveBg else FormSheetEditableBg)
             .border(
                 width = if (isActive) (1.5f * scale).coerceAtLeast(1.1f).dp else (0.7f * scale).coerceAtLeast(0.4f).dp,
-                color = if (isActive) BrandCrimson else FormSheetBorder
+                color = if (isActive) BrandCrimson else TravelGridBorder
             )
             .clickable(onClick = onActivate)
-            .padding(horizontal = (4f * scale).dp),
+            .padding(horizontal = (6f * scale).dp, vertical = (5f * scale).dp),
         contentAlignment = if (textAlign == TextAlign.Start) Alignment.CenterStart else Alignment.Center
     ) {
         if (isActive) {
@@ -1274,7 +1531,8 @@ private fun TravelEditableCell(
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
-                singleLine = true,
+                singleLine = singleLine,
+                maxLines = if (singleLine) 1 else 4,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = keyboardType,
                     capitalization = capitalization,
@@ -1284,6 +1542,7 @@ private fun TravelEditableCell(
                 textStyle = TextStyle(
                     color = textColor,
                     fontSize = fontSize,
+                    lineHeight = (fontSize.value * 1.18f).sp,
                     fontWeight = FontWeight.ExtraBold,
                     textAlign = textAlign
                 ),
@@ -1292,15 +1551,28 @@ private fun TravelEditableCell(
                     .fillMaxWidth()
                     .focusRequester(focusRequester)
             )
+        } else if (!singleLine && value.isNotEmpty()) {
+            Text(
+                text = value,
+                color = textColor,
+                fontSize = fontSize,
+                lineHeight = (fontSize.value * 1.18f).sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = textAlign,
+                maxLines = 4,
+                softWrap = true,
+                modifier = Modifier.fillMaxWidth()
+            )
         } else {
             Text(
                 text = value.ifEmpty { placeholder },
                 color = if (value.isEmpty()) FormSheetMutedHint else textColor,
                 fontSize = fontSize,
+                lineHeight = (fontSize.value * 1.18f).sp,
                 fontWeight = if (value.isEmpty()) FontWeight.SemiBold else FontWeight.ExtraBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 textAlign = textAlign,
+                maxLines = if (singleLine) 1 else 4,
+                softWrap = !singleLine,
                 modifier = Modifier.fillMaxWidth()
             )
         }

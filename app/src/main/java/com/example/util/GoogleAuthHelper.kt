@@ -157,8 +157,10 @@ object GoogleAuthHelper {
                 Firebase.auth.signOut()
             }
             runCatching {
-                CredentialManager.create(context)
-                    .clearCredentialState(ClearCredentialStateRequest())
+                kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+                    CredentialManager.create(context)
+                        .clearCredentialState(ClearCredentialStateRequest())
+                }
             }
         }
     }

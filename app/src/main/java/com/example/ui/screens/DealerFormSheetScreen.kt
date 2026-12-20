@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,12 +28,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Call
 import com.example.ui.icons.DeleteOutline
 import androidx.compose.material.icons.outlined.Email
-import com.example.ui.icons.PictureAsPdf
-import com.example.ui.icons.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,23 +69,29 @@ import com.example.R
 import com.example.data.DealerFormRecord
 import com.example.data.FormDropdownCatalogs
 import com.example.data.IndiaLocationCatalog
-import com.example.ui.components.AutoChipBadge
+import com.example.data.currentDisplayDateTime
+import com.example.data.formatSignDateTimeForDisplay
+import com.example.ui.components.AutoFitSingleLineText
 import com.example.ui.components.FormSheetBorder
 import com.example.ui.components.FormSheetDarkText
+import com.example.ui.components.FormSheetMutedHint
 import com.example.ui.components.FormSheetNavy
 import com.example.ui.components.InlineBorderlessSheetInput
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.LocalCompanyProfile
 import com.example.ui.components.PdfActionChooserDialog
 import com.example.ui.components.ScaledFormPaperViewport
 import com.example.ui.components.SheetFieldLabelCell
 import com.example.ui.components.SheetHeaderWithPhoto
 import com.example.ui.components.SheetSectionBanner
 import com.example.ui.components.TapToEditSheetValueCell
+import com.example.ui.components.TapToSelectDateSheetCell
 import com.example.ui.components.TapToSelectSearchPickerCell
 import com.example.ui.components.TapToSelectSheetDropdownCell
+import com.example.ui.components.TopBarFormActions
+import com.example.ui.components.rememberUniversalFilePicker
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.LogoutRed
-import com.example.ui.theme.TargetBlue
 import com.example.util.DealerFormPdfGenerator
 import com.example.util.PhotoStorageHelper
 import kotlinx.coroutines.launch
@@ -101,13 +103,13 @@ private val YellowChequeNoticeBg = Color(0xFFFEFCE8)
 private val YellowChequeNoticeText = Color(0xFF854D0E)
 
 private const val DEALER_BASE_WIDTH_DP = 620f
-private const val DEALER_MIN_ZOOM = 0.75f
-private const val DEALER_MAX_ZOOM = 2.60f
+private const val DEALER_MIN_ZOOM = 0.65f
+private const val DEALER_MAX_ZOOM = 3.50f
 
 private sealed interface ActiveDealerCell {
-    data object Center : ActiveDealerCell
-    data object FormDate : ActiveDealerCell
     data object DealerCode : ActiveDealerCell
+    data object FormDate : ActiveDealerCell
+    data object Center : ActiveDealerCell
     data object Dob : ActiveDealerCell
     data object FirmName : ActiveDealerCell
     data object ProprietorName : ActiveDealerCell
@@ -138,9 +140,9 @@ private sealed interface ActiveDealerCell {
     data object OfficerName : ActiveDealerCell
 
     fun nextCell(): ActiveDealerCell? = when (this) {
-        Center -> FormDate
-        FormDate -> DealerCode
-        DealerCode -> Dob
+        DealerCode -> Center
+        FormDate -> Center
+        Center -> FirmName
         Dob -> FirmName
         FirmName -> ProprietorName
         ProprietorName -> Contact
@@ -152,9 +154,9 @@ private sealed interface ActiveDealerCell {
         District -> Taluka
         Taluka -> Village
         Village -> PinCode
-        PinCode -> AadhaarNo
-        AadhaarNo -> PanNo
-        PanNo -> GstNo
+        PinCode -> PanNo
+        PanNo -> AadhaarNo
+        AadhaarNo -> GstNo
         GstNo -> DepositAmount
         DepositAmount -> DepositRefNo
         DepositRefNo -> DepositNotes
@@ -165,7 +167,7 @@ private sealed interface ActiveDealerCell {
         IfscCode -> ChequeNo1
         ChequeNo1 -> ChequeNo2
         ChequeNo2 -> Place
-        Place -> SignDateTime
+        Place -> Remarks
         SignDateTime -> Remarks
         Remarks -> OfficerName
         OfficerName -> null
@@ -185,12 +187,18 @@ fun DealerFormSheetScreen(
 ) {
     val context = LocalContext.current
     val companyLogoPath = LocalCompanyLogoPath.current
+    val companyProfile = LocalCompanyProfile.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val savedMsg = stringResource(R.string.df_saved_msg)
 
     var activeId by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.id) }
     var activeCell by remember(initialRecord.id) { mutableStateOf<ActiveDealerCell?>(null) }
+
+    BackHandler {
+        activeCell = null
+        onBack()
+    }
     var isSaving by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPdfChooser by remember { mutableStateOf(false) }
@@ -204,7 +212,9 @@ fun DealerFormSheetScreen(
     var center by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.center) }
     var formDate by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.formDate) }
     var dealerCode by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.dealerCode) }
-    var village by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.village) }
+    var village by rememberSaveable(initialRecord.id) {
+        mutableStateOf(initialRecord.village.ifBlank { initialRecord.place })
+    }
     var depositAmount by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.depositAmount) }
     var depositMode by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.depositMode) }
     var depositRefNo by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.depositRefNo) }
@@ -213,7 +223,7 @@ fun DealerFormSheetScreen(
     var proprietorName by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.proprietorName) }
     var contact by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.contact) }
     var state by rememberSaveable(initialRecord.id) {
-        mutableStateOf(FormDropdownCatalogs.normalizeState(initialRecord.state))
+        mutableStateOf(FormDropdownCatalogs.toEnglishState(initialRecord.state))
     }
     var emailId by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.emailId) }
     var taluka by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.taluka) }
@@ -235,7 +245,13 @@ fun DealerFormSheetScreen(
         mutableStateOf(initialRecord.village.ifBlank { initialRecord.place })
     }
     var signDateTime by rememberSaveable(initialRecord.id) {
-        mutableStateOf(initialRecord.signDateTime.ifBlank { initialRecord.formDate })
+        mutableStateOf(
+            if (initialRecord.id.isBlank()) {
+                currentDisplayDateTime()
+            } else {
+                formatSignDateTimeForDisplay(initialRecord.signDateTime.ifBlank { initialRecord.formDate })
+            }
+        )
     }
     var remarks by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.remarks) }
     var officerName by rememberSaveable(initialRecord.id) {
@@ -243,16 +259,17 @@ fun DealerFormSheetScreen(
     }
     var photoPath by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.photoPath) }
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+    val photoPicker = rememberUniversalFilePicker(
+        title = "Upload Dealer Photo / Document",
+        subtitle = "Capture live via Camera or pick from Gallery, WhatsApp files, Downloads, or any format.",
+        currentPhotoPath = photoPath,
+        onRemovePhoto = { photoPath = "" }
     ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                try {
-                    photoPath = PhotoStorageHelper.savePickedPhoto(context, uri, "dealer")
-                } catch (_: Exception) {
-                    snackbarHostState.showSnackbar("Failed to load photo")
-                }
+        scope.launch {
+            try {
+                photoPath = PhotoStorageHelper.savePickedPhoto(context, uri, "dealer")
+            } catch (_: Exception) {
+                snackbarHostState.showSnackbar("Failed to load photo or file")
             }
         }
     }
@@ -261,13 +278,13 @@ fun DealerFormSheetScreen(
         val cleanVillage = village.trim().ifBlank { place.trim() }
         val cleanAmount = depositAmount.trim()
         val cleanMode = depositMode.trim()
-        val computedDepositSummary = if (cleanAmount.isNotEmpty() || cleanMode.isNotEmpty()) {
-            listOfNotNull(
+        val computedDepositSummary = when {
+            cleanAmount.equals("N/A", ignoreCase = true) || cleanMode.equals("N/A", ignoreCase = true) -> "N/A"
+            cleanAmount.isNotEmpty() || cleanMode.isNotEmpty() -> listOfNotNull(
                 cleanAmount.takeIf { it.isNotEmpty() }?.let { "Rs. $it" },
                 cleanMode.takeIf { it.isNotEmpty() }
             ).joinToString(" - ")
-        } else {
-            initialRecord.deposit.trim().ifEmpty { "NA" }
+            else -> initialRecord.deposit.trim().ifEmpty { "N/A" }
         }
         val formattedCheques = DealerFormPdfGenerator.formatSecurityChequeText(chequeNo1, chequeNo2)
         return initialRecord.copy(
@@ -301,7 +318,7 @@ fun DealerFormSheetScreen(
             ifscCode = ifscCode.trim().uppercase(),
             chequeNo = formattedCheques,
             place = cleanVillage,
-            signDateTime = signDateTime.trim().ifBlank { formDate.trim() },
+            signDateTime = signDateTime.trim().ifBlank { currentDisplayDateTime() },
             remarks = remarks.trim(),
             officerName = officerName.trim(),
             photoPath = photoPath
@@ -349,7 +366,8 @@ fun DealerFormSheetScreen(
                 val (_, savedAt) = DealerFormPdfGenerator.downloadPdf(
                     context = context,
                     record = buildRecord(),
-                    logoPath = companyLogoPath
+                    logoPath = companyLogoPath,
+                    companyProfile = companyProfile
                 )
                 snackbarHostState.showSnackbar("PDF saved to $savedAt")
             } catch (e: Exception) {
@@ -365,7 +383,8 @@ fun DealerFormSheetScreen(
                 DealerFormPdfGenerator.generateAndSharePdf(
                     context = context,
                     record = buildRecord(),
-                    logoPath = companyLogoPath
+                    logoPath = companyLogoPath,
+                    companyProfile = companyProfile
                 )
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF export failed")
@@ -411,12 +430,15 @@ fun DealerFormSheetScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
+            ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(58.dp)
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -431,16 +453,11 @@ fun DealerFormSheetScreen(
                         }
                         Text(
                             text = stringResource(R.string.module_dealer_management),
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
-                        )
-                        AutoChipBadge(
-                            text = "#${dealerCode.ifBlank { "100" }}",
-                            borderColor = BrandCrimson,
-                            textColor = BrandCrimson
                         )
                         if (activeId.isNotBlank() && onDelete != null) {
                             IconButton(
@@ -454,35 +471,18 @@ fun DealerFormSheetScreen(
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = { showPdfChooser = true },
-                            modifier = Modifier.testTag("df_form_share_pdf_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PictureAsPdf,
-                                contentDescription = stringResource(R.string.df_share_pdf),
-                                tint = TargetBlue
-                            )
-                        }
-                        IconButton(
-                            onClick = { if (!isSaving) triggerSave() },
-                            enabled = !isSaving,
-                            modifier = Modifier.testTag("df_save_button")
-                        ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    color = BrandCrimson,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Save,
-                                    contentDescription = stringResource(R.string.df_save),
-                                    tint = BrandCrimson
-                                )
-                            }
-                        }
+                        TopBarFormActions(
+                            onPdfClick = {
+                                activeCell = null
+                                showPdfChooser = true
+                            },
+                            onSaveClick = {
+                                if (!isSaving) triggerSave()
+                            },
+                            isSaving = isSaving,
+                            pdfTestTag = "df_form_share_pdf_button",
+                            saveTestTag = "df_save_button"
+                        )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
@@ -495,22 +495,25 @@ fun DealerFormSheetScreen(
             minZoom = DEALER_MIN_ZOOM,
             maxZoom = DEALER_MAX_ZOOM,
             onZoomChange = { userZoom = it },
+            deskBackgroundColor = Color.White,
+            fillViewportHeight = true,
+            showOuterFormBorder = true,
             horizontalScroll = horizontalScroll,
             modifier = Modifier
                 .padding(innerPadding)
                 .imePadding()
         ) { s, sdp, ssp ->
-            val labelW = sdp(128f)
-            val rowH = sdp(38f)
+            val leftLabelW = sdp(114f)
+            val rightLabelW = sdp(114f)
+            val fullLabelW = sdp(114f)
+            val rowH = sdp(44f)
 
             SheetHeaderWithPhoto(
                 showTaglineOrange = true,
                 photoPath = photoPath,
                 photoHintText = "CAMERA / GALLERY",
                 onPickPhoto = {
-                    photoPicker.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
+                    photoPicker.openUploadSheet()
                 },
                 scale = s
             )
@@ -526,110 +529,170 @@ fun DealerFormSheetScreen(
                 scale = s
             )
 
-            // Top 2 balanced rows: CENTER | DATE, DEALER CODE | D.O.B. (no duplicate Deposit box, no AUTO SERIAL)
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("CENTER -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveDealerCell.Center,
-                    value = center,
-                    placeholder = "Enter Center",
+            // Row 1: DEALER CODE | DATE
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "DEALER CODE -",
+                    width = leftLabelW,
                     height = rowH,
                     scale = s,
-                    isError = showValidationErrors && center.isBlank(),
-                    capitalization = KeyboardCapitalization.Words,
-                    onActivate = { activeCell = ActiveDealerCell.Center },
-                    onValueChange = { center = it },
-                    onNext = { activeCell = ActiveDealerCell.Center.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    labelMaxFontSize = 13.8f,
+                    labelMinFontSize = 9.6f,
+                    modifier = Modifier.fillMaxHeight()
                 )
-                SheetFieldLabelCell("DATE -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveDealerCell.FormDate,
-                    value = formDate,
-                    placeholder = "YYYY-MM-DD",
-                    height = rowH,
-                    scale = s,
-                    isError = showValidationErrors && formDate.isBlank(),
-                    onActivate = { activeCell = ActiveDealerCell.FormDate },
-                    onValueChange = { formDate = it },
-                    onNext = { activeCell = ActiveDealerCell.FormDate.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("DEALER CODE -", labelW, height = rowH, scale = s)
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.DealerCode,
                     value = dealerCode,
                     placeholder = "100",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 15.9f,
+                    minFontSize = 10.1f,
                     isError = showValidationErrors && dealerCode.isBlank(),
                     valueColor = BrandCrimson,
                     keyboardType = KeyboardType.Number,
                     onActivate = { activeCell = ActiveDealerCell.DealerCode },
                     onValueChange = { dealerCode = it },
                     onNext = { activeCell = ActiveDealerCell.DealerCode.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("D.O.B. -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "DATE -",
+                    width = rightLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                TapToSelectDateSheetCell(
+                    value = formDate,
+                    placeholder = "DD/MM/YYYY",
+                    height = rowH,
+                    scale = s,
+                    maxFontSize = 15.3f,
+                    minFontSize = 7.8f,
+                    isError = showValidationErrors && formDate.isBlank(),
+                    onDateSelected = { pickedDate -> formDate = pickedDate },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+            }
+
+            // Row 2: CENTER | D.O.B.
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "CENTER -",
+                    width = leftLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveDealerCell.Dob,
+                    isActive = activeCell == ActiveDealerCell.Center,
+                    value = center,
+                    placeholder = "Enter Center",
+                    height = rowH,
+                    scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
+                    isError = showValidationErrors && center.isBlank(),
+                    capitalization = KeyboardCapitalization.Words,
+                    onActivate = { activeCell = ActiveDealerCell.Center },
+                    onValueChange = { center = it },
+                    onNext = { activeCell = ActiveDealerCell.Center.nextCell() },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+                SheetFieldLabelCell(
+                    label = "D.O.B. -",
+                    width = rightLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                TapToSelectDateSheetCell(
                     value = dob,
                     placeholder = "DD/MM/YYYY",
                     height = rowH,
                     scale = s,
+                    maxFontSize = 11.8f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && dob.isBlank(),
-                    onActivate = { activeCell = ActiveDealerCell.Dob },
-                    onValueChange = { dob = it },
-                    onNext = { activeCell = ActiveDealerCell.Dob.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    onDateSelected = { pickedDob -> dob = pickedDob },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("FIRM NAME -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "FIRM NAME -",
+                    width = fullLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.FirmName,
                     value = firmName,
                     placeholder = "ENTER FIRM NAME",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && firmName.isBlank(),
                     capitalization = KeyboardCapitalization.Words,
                     onActivate = { activeCell = ActiveDealerCell.FirmName },
                     onValueChange = { firmName = it },
                     onNext = { activeCell = ActiveDealerCell.FirmName.nextCell() },
-                    modifier = Modifier.weight(1f).testTag("df_firm_name_input")
+                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("df_firm_name_input")
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("PROPRIETOR NAME -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "PROPRIETOR NAME -",
+                    width = fullLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.ProprietorName,
                     value = proprietorName,
                     placeholder = "ENTER PROPRIETOR NAME",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && proprietorName.isBlank(),
                     capitalization = KeyboardCapitalization.Words,
                     onActivate = { activeCell = ActiveDealerCell.ProprietorName },
                     onValueChange = { proprietorName = it },
                     onNext = { activeCell = ActiveDealerCell.ProprietorName.nextCell() },
-                    modifier = Modifier.weight(1f).testTag("df_proprietor_input")
+                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("df_proprietor_input")
                 )
             }
 
-            // Contact & Responsible Person rows before pure location block
-            Row(modifier = Modifier.fillMaxWidth()) {
+            // Contact & E-Mail ID row (compact right label gives wide E-Mail space)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 IconFieldLabelCell(
                     icon = Icons.Outlined.Call,
                     label = "CONTACT -",
-                    width = labelW,
+                    width = leftLabelW,
                     height = rowH,
-                    scale = s
+                    scale = s,
+                    modifier = Modifier.fillMaxHeight()
                 )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.Contact,
@@ -637,19 +700,23 @@ fun DealerFormSheetScreen(
                     placeholder = "Mobile No",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && contact.isBlank(),
                     keyboardType = KeyboardType.Phone,
                     onActivate = { activeCell = ActiveDealerCell.Contact },
                     onValueChange = { contact = it.filter { ch -> ch.isDigit() || ch == '+' }.take(14) },
                     onNext = { activeCell = ActiveDealerCell.Contact.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
                 IconFieldLabelCell(
                     icon = Icons.Outlined.Email,
                     label = "E-MAIL ID -",
-                    width = labelW,
+                    width = rightLabelW,
                     height = rowH,
-                    scale = s
+                    scale = s,
+                    modifier = Modifier.fillMaxHeight()
                 )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.EmailId,
@@ -657,47 +724,81 @@ fun DealerFormSheetScreen(
                     placeholder = "Email",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.6f,
                     isError = showValidationErrors && emailId.isBlank(),
                     keyboardType = KeyboardType.Email,
                     onActivate = { activeCell = ActiveDealerCell.EmailId },
                     onValueChange = { emailId = it },
                     onNext = { activeCell = ActiveDealerCell.EmailId.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("RESPONSIBLE PERSON -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "RESP. PERSON -",
+                    width = leftLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.ResponsiblePerson,
                     value = responsiblePerson,
                     placeholder = "Person Name",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && responsiblePerson.isBlank(),
                     capitalization = KeyboardCapitalization.Words,
                     onActivate = { activeCell = ActiveDealerCell.ResponsiblePerson },
                     onValueChange = { responsiblePerson = it },
                     onNext = { activeCell = ActiveDealerCell.ResponsiblePerson.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("RESP. CONTACT -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "RESP. CONTACT -",
+                    width = rightLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 13.5f,
+                    labelMinFontSize = 7.2f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.ResponsibleContact,
                     value = responsibleContact,
-                    placeholder = "Mobile No",
+                    placeholder = "Mobile / N/A",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && responsibleContact.isBlank(),
-                    keyboardType = KeyboardType.Phone,
+                    keyboardType = KeyboardType.Text,
                     onActivate = { activeCell = ActiveDealerCell.ResponsibleContact },
-                    onValueChange = { responsibleContact = it.filter { ch -> ch.isDigit() || ch == '+' }.take(14) },
+                    onValueChange = { raw ->
+                        val upper = raw.trim().uppercase()
+                        responsibleContact = if (upper.startsWith("N")) {
+                            raw.filter { ch -> ch == 'N' || ch == 'n' || ch == 'A' || ch == 'a' || ch == '/' }
+                                .uppercase()
+                                .take(3)
+                        } else {
+                            raw.filter { ch -> ch.isDigit() || ch == '+' }.take(14)
+                        }
+                    },
                     onNext = { activeCell = ActiveDealerCell.ResponsibleContact.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            // Pure uninterrupted location order: STATE -> DISTRICT -> TEHSIL -> VILLAGE -> PIN CODE (Search & Select pickers)
+            // Location order: STATE | DISTRICT, TEHSIL | VILLAGE, PIN CODE | PAN NO, AADHAAR NO | GST NO
             val statePickerOptions = remember {
                 FormDropdownCatalogs.states.filterNot { it.equals("Other", ignoreCase = true) }
             }
@@ -711,8 +812,16 @@ fun DealerFormSheetScreen(
                 IndiaLocationCatalog.villagesFromSaved(savedVillages)
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("STATE -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "STATE -",
+                    width = leftLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToSelectSearchPickerCell(
                     value = state,
                     placeholder = "Search State",
@@ -720,11 +829,24 @@ fun DealerFormSheetScreen(
                     options = statePickerOptions,
                     height = rowH,
                     scale = s,
+                    singleLine = true,
+                    maxFontSize = 11.8f,
+                    minFontSize = 7.6f,
                     isError = showValidationErrors && state.isBlank(),
-                    onSelected = { selectedState -> state = selectedState },
-                    modifier = Modifier.weight(1f)
+                    onSelected = { selectedState ->
+                        state = FormDropdownCatalogs.toEnglishState(selectedState)
+                    },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("DISTRICT -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "DISTRICT -",
+                    width = rightLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToSelectSearchPickerCell(
                     value = district,
                     placeholder = "Search District",
@@ -732,14 +854,25 @@ fun DealerFormSheetScreen(
                     options = districtPickerOptions,
                     height = rowH,
                     scale = s,
+                    singleLine = true,
+                    maxFontSize = 11.8f,
+                    minFontSize = 7.6f,
                     isError = showValidationErrors && district.isBlank(),
                     onSelected = { selectedDistrict -> district = selectedDistrict },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("TEHSIL -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "TEHSIL -",
+                    width = leftLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToSelectSearchPickerCell(
                     value = taluka,
                     placeholder = "Search Tehsil",
@@ -747,11 +880,22 @@ fun DealerFormSheetScreen(
                     options = tehsilPickerOptions,
                     height = rowH,
                     scale = s,
+                    singleLine = true,
+                    maxFontSize = 11.8f,
+                    minFontSize = 7.6f,
                     isError = showValidationErrors && taluka.isBlank(),
                     onSelected = { selectedTehsil -> taluka = selectedTehsil },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("VILLAGE -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "VILLAGE -",
+                    width = rightLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToSelectSearchPickerCell(
                     value = village.ifBlank { place },
                     placeholder = "Search Village",
@@ -759,77 +903,123 @@ fun DealerFormSheetScreen(
                     options = villagePickerOptions,
                     height = rowH,
                     scale = s,
+                    singleLine = true,
+                    maxFontSize = 11.8f,
+                    minFontSize = 7.6f,
                     isError = showValidationErrors && village.isBlank() && place.isBlank(),
                     onSelected = { selectedVillage ->
                         village = selectedVillage
                         place = selectedVillage
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("PIN CODE -", labelW, height = rowH, scale = s)
+            // PIN CODE opposite PAN NO
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "PIN CODE -",
+                    width = leftLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.PinCode,
                     value = pinCode,
                     placeholder = "6-Digit Pin",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && pinCode.isBlank(),
                     keyboardType = KeyboardType.Number,
                     onActivate = { activeCell = ActiveDealerCell.PinCode },
                     onValueChange = { pinCode = it.filter { ch -> ch.isDigit() }.take(6) },
                     onNext = { activeCell = ActiveDealerCell.PinCode.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("AADHAAR NO -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveDealerCell.AadhaarNo,
-                    value = aadhaarNo,
-                    placeholder = "12-Digit Aadhaar",
+                SheetFieldLabelCell(
+                    label = "PAN NO -",
+                    width = rightLabelW,
                     height = rowH,
                     scale = s,
-                    isError = showValidationErrors && aadhaarNo.isBlank(),
-                    keyboardType = KeyboardType.Number,
-                    onActivate = { activeCell = ActiveDealerCell.AadhaarNo },
-                    onValueChange = { aadhaarNo = it.filter { ch -> ch.isDigit() || ch == ' ' }.take(14) },
-                    onNext = { activeCell = ActiveDealerCell.AadhaarNo.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
                 )
-                SheetFieldLabelCell("PAN NO -", labelW, height = rowH, scale = s)
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.PanNo,
                     value = panNo,
                     placeholder = "PAN No",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && panNo.isBlank(),
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveDealerCell.PanNo },
                     onValueChange = { panNo = it.uppercase().take(10) },
                     onNext = { activeCell = ActiveDealerCell.PanNo.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("GST NO -", labelW, height = rowH, scale = s)
+            // AADHAAR NO opposite GST NO
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "AADHAAR NO -",
+                    width = leftLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                TapToEditSheetValueCell(
+                    isActive = activeCell == ActiveDealerCell.AadhaarNo,
+                    value = aadhaarNo,
+                    placeholder = "12-Digit Aadhaar",
+                    height = rowH,
+                    scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
+                    isError = showValidationErrors && aadhaarNo.isBlank(),
+                    keyboardType = KeyboardType.Number,
+                    onActivate = { activeCell = ActiveDealerCell.AadhaarNo },
+                    onValueChange = { aadhaarNo = it.filter { ch -> ch.isDigit() || ch == ' ' }.take(14) },
+                    onNext = { activeCell = ActiveDealerCell.AadhaarNo.nextCell() },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+                SheetFieldLabelCell(
+                    label = "GST NO -",
+                    width = rightLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.GstNo,
                     value = gstNo,
                     placeholder = "GST No / NA",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && gstNo.isBlank(),
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveDealerCell.GstNo },
                     onValueChange = { gstNo = it.uppercase().take(15) },
                     onNext = { activeCell = ActiveDealerCell.GstNo.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
@@ -839,61 +1029,105 @@ fun DealerFormSheetScreen(
                 scale = s
             )
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("DEPOSIT AMOUNT (₹) -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "DEPOSIT AMT (₹) -",
+                    width = leftLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.4f,
+                    labelMinFontSize = 7.2f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.DepositAmount,
                     value = depositAmount,
-                    placeholder = "Enter Amount",
+                    placeholder = "Amount / N/A",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && depositAmount.isBlank(),
-                    keyboardType = KeyboardType.Number,
+                    keyboardType = KeyboardType.Text,
                     onActivate = { activeCell = ActiveDealerCell.DepositAmount },
                     onValueChange = { depositAmount = it },
                     onNext = { activeCell = ActiveDealerCell.DepositAmount.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("PAYMENT MODE -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "PAYMENT MODE -",
+                    width = rightLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.4f,
+                    labelMinFontSize = 7.2f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToSelectSheetDropdownCell(
                     value = depositMode,
-                    placeholder = "Cheque / Cash / UPI",
+                    placeholder = "Cheque / Cash / N/A",
                     options = FormDropdownCatalogs.depositPaymentModes,
                     height = rowH,
                     scale = s,
+                    singleLine = true,
+                    maxFontSize = 11.8f,
+                    minFontSize = 7.6f,
                     isError = showValidationErrors && depositMode.isBlank(),
                     onOptionSelected = { depositMode = it },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("CHEQUE / REF NO -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "CHEQUE / REF NO -",
+                    width = leftLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.4f,
+                    labelMinFontSize = 7.2f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.DepositRefNo,
                     value = depositRefNo,
-                    placeholder = "Cheque / UTR / DD No",
+                    placeholder = "Cheque / UTR / N/A",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && depositRefNo.isBlank(),
                     onActivate = { activeCell = ActiveDealerCell.DepositRefNo },
                     onValueChange = { depositRefNo = it },
                     onNext = { activeCell = ActiveDealerCell.DepositRefNo.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("DEPOSIT NOTE -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "DEPOSIT NOTE -",
+                    width = rightLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.4f,
+                    labelMinFontSize = 7.2f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.DepositNotes,
                     value = depositNotes,
-                    placeholder = "e.g. Taken by Cheque / Bank",
+                    placeholder = "By Cheque / Cash / N/A",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.0f,
+                    minFontSize = 7.6f,
                     isError = showValidationErrors && depositNotes.isBlank(),
                     capitalization = KeyboardCapitalization.Sentences,
                     onActivate = { activeCell = ActiveDealerCell.DepositNotes },
                     onValueChange = { depositNotes = it },
                     onNext = { activeCell = ActiveDealerCell.DepositNotes.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
@@ -903,68 +1137,112 @@ fun DealerFormSheetScreen(
                 scale = s
             )
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("BANK NAME -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "BANK NAME -",
+                    width = fullLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.BankName,
                     value = bankName,
                     placeholder = "Enter Bank Name",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && bankName.isBlank(),
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveDealerCell.BankName },
                     onValueChange = { bankName = it },
                     onNext = { activeCell = ActiveDealerCell.BankName.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("BANK ADDRESS -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "BANK ADDRESS -",
+                    width = fullLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.BankAddress,
                     value = bankAddress,
                     placeholder = "Enter Branch / Bank Address",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && bankAddress.isBlank(),
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveDealerCell.BankAddress },
                     onValueChange = { bankAddress = it },
                     onNext = { activeCell = ActiveDealerCell.BankAddress.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("ACCOUNT NO -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "ACCOUNT NO -",
+                    width = leftLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.AccountNo,
                     value = accountNo,
                     placeholder = "Account Number",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && accountNo.isBlank(),
                     keyboardType = KeyboardType.Number,
                     onActivate = { activeCell = ActiveDealerCell.AccountNo },
                     onValueChange = { accountNo = it.filter { ch -> ch.isDigit() } },
                     onNext = { activeCell = ActiveDealerCell.AccountNo.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("IFSC CODE -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "IFSC CODE -",
+                    width = rightLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveDealerCell.IfscCode,
                     value = ifscCode,
                     placeholder = "IFSC Code",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = 12.2f,
+                    minFontSize = 7.8f,
                     isError = showValidationErrors && ifscCode.isBlank(),
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveDealerCell.IfscCode },
                     onValueChange = { ifscCode = it.uppercase().take(11) },
                     onNext = { activeCell = ActiveDealerCell.IfscCode.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
@@ -977,7 +1255,7 @@ fun DealerFormSheetScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "SECURITY CHEQUE DETAILS (BLANK CHEQUE CROSSED ON 'BLACKWORM AGRITECH PVT LTD'. ISSUE NATIONALISED BANK CHEQUE ONLY.)",
+                    text = "SECURITY CHEQUE DETAILS (BLANK CHEQUE CROSSED ON '${companyProfile.displayCompanyName}'. ISSUE NATIONALISED BANK CHEQUE ONLY.)",
                     color = YellowChequeNoticeText,
                     fontSize = ssp(9.2f),
                     lineHeight = ssp(12.5f),
@@ -990,14 +1268,24 @@ fun DealerFormSheetScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border((0.8f * s).coerceAtLeast(0.5f).dp, FormSheetBorder)
+                    .height(IntrinsicSize.Min)
                     .background(Color.White),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SheetFieldLabelCell("CHEQUE NO -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "CHEQUE NO -",
+                    width = fullLabelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = 10.6f,
+                    labelMinFontSize = 7.4f,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
+                        .border((0.8f * s).coerceAtLeast(0.5f).dp, FormSheetBorder)
                         .padding(horizontal = sdp(8f)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(sdp(6f))
@@ -1006,10 +1294,11 @@ fun DealerFormSheetScreen(
                     val chequeTint = if (chequeMissing) Color(0xFFDC2626) else FormSheetDarkText
                     Text(
                         text = "1) Che. No .",
-                        fontSize = ssp(10.4f),
+                        fontSize = ssp(10.6f),
                         fontWeight = FontWeight.ExtraBold,
                         color = FormSheetDarkText,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                     InlineBorderlessSheetInput(
                         isActive = activeCell == ActiveDealerCell.ChequeNo1,
@@ -1018,7 +1307,7 @@ fun DealerFormSheetScreen(
                         valueColor = chequeTint,
                         keyboardType = KeyboardType.Number,
                         scale = s,
-                        fontSize = ssp(11f),
+                        fontSize = ssp(11.4f),
                         showSubtleUnderline = true,
                         onActivate = { activeCell = ActiveDealerCell.ChequeNo1 },
                         onValueChange = { raw ->
@@ -1032,11 +1321,22 @@ fun DealerFormSheetScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        text = "& 2) Che. No .",
-                        fontSize = ssp(10.4f),
+                        text = "&",
+                        fontSize = ssp(11.5f),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = BrandCrimson,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = sdp(6f))
+                    )
+                    Text(
+                        text = "2) Che. No .",
+                        fontSize = ssp(10.6f),
                         fontWeight = FontWeight.ExtraBold,
                         color = FormSheetDarkText,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                     InlineBorderlessSheetInput(
                         isActive = activeCell == ActiveDealerCell.ChequeNo2,
@@ -1045,7 +1345,7 @@ fun DealerFormSheetScreen(
                         valueColor = chequeTint,
                         keyboardType = KeyboardType.Number,
                         scale = s,
-                        fontSize = ssp(11f),
+                        fontSize = ssp(11.4f),
                         showSubtleUnderline = true,
                         onActivate = { activeCell = ActiveDealerCell.ChequeNo2 },
                         onValueChange = { raw ->
@@ -1056,9 +1356,11 @@ fun DealerFormSheetScreen(
                     )
                     Text(
                         text = ".",
-                        fontSize = ssp(11f),
+                        fontSize = ssp(11.4f),
                         fontWeight = FontWeight.ExtraBold,
-                        color = FormSheetDarkText
+                        color = FormSheetDarkText,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1084,22 +1386,27 @@ fun DealerFormSheetScreen(
                     fontStyle = FontStyle.Italic,
                     lineHeight = ssp(14.5f)
                 )
-                Spacer(modifier = Modifier.height(sdp(18f)))
+                Spacer(modifier = Modifier.height(sdp(12f)))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(
-                        modifier = Modifier.weight(1.4f),
+                        modifier = Modifier.weight(1.35f),
                         verticalArrangement = Arrangement.spacedBy(sdp(4f))
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
                                 text = "VILLAGE - ",
-                                fontSize = ssp(10.5f),
+                                fontSize = ssp(10.8f),
                                 fontWeight = FontWeight.ExtraBold,
-                                color = FormSheetDarkText
+                                color = FormSheetDarkText,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             InlineBorderlessSheetInput(
                                 isActive = activeCell == ActiveDealerCell.Place,
@@ -1112,7 +1419,7 @@ fun DealerFormSheetScreen(
                                 },
                                 capitalization = KeyboardCapitalization.Words,
                                 scale = s,
-                                fontSize = ssp(10.8f),
+                                fontSize = ssp(11.2f),
                                 showSubtleUnderline = false,
                                 onActivate = { activeCell = ActiveDealerCell.Place },
                                 onValueChange = {
@@ -1120,32 +1427,39 @@ fun DealerFormSheetScreen(
                                     village = it
                                 },
                                 onNext = { activeCell = ActiveDealerCell.Place.nextCell() },
-                                modifier = Modifier.width(sdp(180f))
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("df_decl_village_value")
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
                                 text = "DATE - ",
-                                fontSize = ssp(10.5f),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = FormSheetDarkText
-                            )
-                            InlineBorderlessSheetInput(
-                                isActive = activeCell == ActiveDealerCell.SignDateTime,
-                                value = signDateTime,
-                                placeholder = formDate.ifBlank { "DD/MM/YYYY" },
-                                valueColor = if (showValidationErrors && signDateTime.isBlank() && formDate.isBlank()) {
-                                    Color(0xFFDC2626)
-                                } else {
-                                    FormSheetDarkText
-                                },
-                                scale = s,
                                 fontSize = ssp(10.8f),
-                                showSubtleUnderline = false,
-                                onActivate = { activeCell = ActiveDealerCell.SignDateTime },
-                                onValueChange = { signDateTime = it },
-                                onNext = { activeCell = ActiveDealerCell.SignDateTime.nextCell() },
-                                modifier = Modifier.width(sdp(185f))
+                                fontWeight = FontWeight.ExtraBold,
+                                color = FormSheetDarkText,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            TapToSelectDateSheetCell(
+                                value = signDateTime,
+                                placeholder = currentDisplayDateTime(),
+                                height = sdp(26f),
+                                scale = s,
+                                includeCurrentTime = true,
+                                showBorderBox = false,
+                                showCalendarIcon = false,
+                                backgroundColor = Color.Transparent,
+                                maxFontSize = 11.2f,
+                                minFontSize = 7.8f,
+                                isError = showValidationErrors && signDateTime.isBlank(),
+                                onDateSelected = { pickedDate -> signDateTime = pickedDate },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("df_sign_datetime_cell")
                             )
                         }
                     }
@@ -1156,14 +1470,36 @@ fun DealerFormSheetScreen(
                         modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(sdp(76f)),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            Text(
+                                text = "Place Dealer Stamp & Signature",
+                                fontSize = ssp(8.8f),
+                                fontStyle = FontStyle.Italic,
+                                fontWeight = FontWeight.Medium,
+                                color = FormSheetMutedHint.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                softWrap = false,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .padding(bottom = sdp(6f))
+                                    .testTag("df_dealer_stamp_placeholder")
+                            )
+                        }
                         HorizontalDivider(thickness = (1.2f * s).coerceAtLeast(0.8f).dp, color = FormSheetDarkText)
                         Spacer(modifier = Modifier.height(sdp(4f)))
-                        Text(
-                            text = "PROPRIETOR SIGN",
-                            fontSize = ssp(10.5f),
+                        AutoFitSingleLineText(
+                            text = "PROPRIETOR SIGN & STAMP",
+                            maxFontSize = ssp(10.5f),
+                            minFontSize = ssp(7.5f),
                             fontWeight = FontWeight.ExtraBold,
                             color = FormSheetDarkText,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -1172,7 +1508,7 @@ fun DealerFormSheetScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = sdp(14f))
+                    .padding(top = sdp(10f))
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1189,15 +1525,19 @@ fun DealerFormSheetScreen(
                             color = Color.White,
                             fontSize = ssp(9.5f),
                             fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     TapToEditSheetValueCell(
                         isActive = activeCell == ActiveDealerCell.Remarks,
                         value = remarks,
-                        placeholder = "Remarks",
-                        height = sdp(36f),
+                        placeholder = "Remarks (Optional)",
+                        height = sdp(46f),
                         scale = s,
+                        maxLines = 3,
+                        maxFontSize = 11.8f,
+                        minFontSize = 8.0f,
                         capitalization = KeyboardCapitalization.Sentences,
                         onActivate = { activeCell = ActiveDealerCell.Remarks },
                         onValueChange = { remarks = it },
@@ -1205,7 +1545,7 @@ fun DealerFormSheetScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Spacer(modifier = Modifier.height(sdp(38f)))
+                Spacer(modifier = Modifier.height(sdp(28f)))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
@@ -1233,9 +1573,9 @@ fun DealerFormSheetScreen(
                             onNext = { activeCell = null },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(sdp(4f)))
+                        Spacer(modifier = Modifier.height(sdp(3f)))
                         HorizontalDivider(thickness = (1.2f * s).coerceAtLeast(0.8f).dp, color = FormSheetDarkText)
-                        Spacer(modifier = Modifier.height(sdp(5f)))
+                        Spacer(modifier = Modifier.height(sdp(4f)))
                         Text(
                             text = "OFFICER NAME & SIGNATURE",
                             fontSize = ssp(9.5f),
@@ -1246,7 +1586,7 @@ fun DealerFormSheetScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(sdp(24f)))
+                Spacer(modifier = Modifier.height(sdp(2f)))
             }
         }
     }
@@ -1299,31 +1639,32 @@ private fun IconFieldLabelCell(
     label: String,
     width: Dp,
     height: Dp,
-    scale: Float = 1f
+    scale: Float = 1f,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .width(width)
-            .height(height)
+            .heightIn(min = height)
             .border((0.8f * scale).coerceAtLeast(0.5f).dp, FormSheetBorder)
             .background(Color.White)
-            .padding(horizontal = (6f * scale).dp),
+            .padding(horizontal = (5f * scale).dp, vertical = (4f * scale).dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = BrandCrimson,
-            modifier = Modifier.size((13f * scale).dp)
+            modifier = Modifier.size((12.5f * scale).dp)
         )
-        Spacer(modifier = Modifier.width((4f * scale).dp))
-        Text(
+        Spacer(modifier = Modifier.width((3.5f * scale).dp))
+        AutoFitSingleLineText(
             text = label,
-            fontSize = (10.2f * scale).sp,
+            maxFontSize = (10.6f * scale).sp,
+            minFontSize = (7.4f * scale).sp,
             fontWeight = FontWeight.ExtraBold,
             color = FormSheetDarkText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            modifier = Modifier.weight(1f)
         )
     }
 }

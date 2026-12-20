@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +67,7 @@ import com.example.data.UserProfile
 import com.example.ui.components.BlackwormBottomBar
 import com.example.ui.components.BullseyeTargetIcon
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.LocalCompanyProfile
 import com.example.ui.model.BottomNavTab
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.LogoutRed
@@ -87,9 +89,12 @@ fun TargetSheetListScreen(
 ) {
     val context = LocalContext.current
     val companyLogoPath = LocalCompanyLogoPath.current
+    val companyProfile = LocalCompanyProfile.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var pendingDeleteSheet by remember { mutableStateOf<TargetSheet?>(null) }
+
+    BackHandler(onBack = onBack)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -99,13 +104,14 @@ fun TargetSheetListScreen(
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surface
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
             ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(58.dp)
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -196,7 +202,20 @@ fun TargetSheetListScreen(
 
                 is UiState.Success -> {
                     val sheets = sheetsState.data
-                    if (sheets.isEmpty()) {
+                    val displaySheets = remember(sheets, userProfile.isAdmin) {
+                        if (userProfile.isAdmin) {
+                            val companySheet = com.example.data.CompanyTargetAggregator.build(
+                                allSheets = sheets,
+                                yearLabel = sheets.firstOrNull()?.yearLabel ?: "2026-27"
+                            )
+                            listOf(companySheet) + sheets.filterNot {
+                                com.example.data.CompanyTargetAggregator.isCompanySummarySheet(it)
+                            }
+                        } else {
+                            sheets
+                        }
+                    }
+                    if (displaySheets.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -207,10 +226,10 @@ fun TargetSheetListScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .widthIn(max = 460.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline),
-                                shadowElevation = 1.5.dp
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 2.dp
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -267,7 +286,7 @@ fun TargetSheetListScreen(
                             contentPadding = PaddingValues(14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(items = sheets, key = { it.id }) { sheet ->
+                            items(items = displaySheets, key = { it.id }) { sheet ->
                                 TargetSheetSummaryCard(
                                     sheet = sheet,
                                     onOpen = { onOpenSheet(sheet) },
@@ -277,7 +296,8 @@ fun TargetSheetListScreen(
                                                 TargetSheetPdfGenerator.generateAndSharePdf(
                                                     context = context,
                                                     sheet = sheet,
-                                                    logoPath = companyLogoPath
+                                                    logoPath = companyLogoPath,
+                                                    companyProfile = companyProfile
                                                 )
                                             } catch (e: Exception) {
                                                 snackbarHostState.showSnackbar(
@@ -345,14 +365,19 @@ private fun TargetSheetSummaryCard(
     onSharePdf: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val isCompanySummary = com.example.data.CompanyTargetAggregator.isCompanySummarySheet(sheet)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("target_sheet_card_${sheet.id}"),
         onClick = onOpen,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        color = if (isCompanySummary) TargetBlueBg.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            if (isCompanySummary) 1.5.dp else 1.dp,
+            if (isCompanySummary) TargetBlue.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        shadowElevation = 1.5.dp
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -361,14 +386,18 @@ private fun TargetSheetSummaryCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "TARGET & COLLECTION SHEET ${sheet.yearLabel}",
+                        text = if (isCompanySummary) "COMPANY TARGET SHEET ${sheet.yearLabel}" else "TARGET & COLLECTION SHEET ${sheet.yearLabel}",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = BrandCrimson
+                        color = if (isCompanySummary) TargetBlue else BrandCrimson
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${sheet.officerName} • ${sheet.centerHq.ifBlank { "HQ not set" }}",
+                        text = if (isCompanySummary) {
+                            "Auto-Total • ${sheet.centerHq}"
+                        } else {
+                            "${sheet.officerName} • ${sheet.centerHq.ifBlank { "HQ not set" }}"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -389,27 +418,31 @@ private fun TargetSheetSummaryCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                MetricCol(
-                    label = "Target",
-                    value = "${TargetSheetPdfGenerator.formatDec(sheet.computedTotalTargetLakh)} L"
-                )
-                MetricCol(
-                    label = "Achieve",
-                    value = "${TargetSheetPdfGenerator.formatDec(sheet.computedTotalAchieveLakh)} L" +
-                        (sheet.grandAchievementPercent?.let { " (${TargetSheetPdfGenerator.formatOneDec(it)}%)" } ?: "")
-                )
-                MetricCol(
-                    label = "Collection",
-                    value = "${TargetSheetPdfGenerator.formatDec(sheet.computedTotalActualCollLakh)} / ${TargetSheetPdfGenerator.formatDec(sheet.computedTotalCollectionLakh)} L"
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    MetricCol(
+                        label = "Target",
+                        value = "${TargetSheetPdfGenerator.formatDec(sheet.computedTotalTargetLakh)} L"
+                    )
+                    MetricCol(
+                        label = "Achieve",
+                        value = "${TargetSheetPdfGenerator.formatDec(sheet.computedTotalAchieveLakh)} L" +
+                            (sheet.grandAchievementPercent?.let { " (${TargetSheetPdfGenerator.formatOneDec(it)}%)" } ?: "")
+                    )
+                    MetricCol(
+                        label = "Collection",
+                        value = "${TargetSheetPdfGenerator.formatDec(sheet.computedTotalActualCollLakh)} / ${TargetSheetPdfGenerator.formatDec(sheet.computedTotalCollectionLakh)} L"
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -419,14 +452,16 @@ private fun TargetSheetSummaryCard(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = stringResource(R.string.ts_delete),
-                        tint = LogoutRed
-                    )
+                if (!isCompanySummary) {
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = stringResource(R.string.ts_delete),
+                            tint = LogoutRed
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
-                Spacer(modifier = Modifier.width(6.dp))
                 OutlinedButton(
                     onClick = onSharePdf,
                     shape = RoundedCornerShape(10.dp),
@@ -448,7 +483,7 @@ private fun TargetSheetSummaryCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
                     onClick = onOpen,
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isCompanySummary) TargetBlue else BrandCrimson),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(
@@ -457,7 +492,7 @@ private fun TargetSheetSummaryCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "Edit", fontSize = 12.5.sp)
+                    Text(text = if (isCompanySummary) "View" else "Edit", fontSize = 12.5.sp)
                 }
             }
         }

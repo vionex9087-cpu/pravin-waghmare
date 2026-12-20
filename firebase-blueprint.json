@@ -1,8 +1,46 @@
 {
   "entities": {
+    "CompanyAccount": {
+      "title": "CompanyAccount",
+      "description": "Multi-tenant registered company profile, Admin personal vault, branding logo, and employee email roster.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "ownerFullName": { "type": "string" },
+        "ownerMobile": { "type": "string" },
+        "ownerDob": { "type": "string" },
+        "ownerLoginId": { "type": "string" },
+        "ownerPasswordHash": { "type": "string" },
+        "ownerSealedPassword": { "type": "string" },
+        "ownerRole": { "type": "string" },
+        "companyName": { "type": "string" },
+        "tagline": { "type": "string" },
+        "cinNumber": { "type": "string" },
+        "gstNumber": { "type": "string" },
+        "address": { "type": "string" },
+        "companyEmail": { "type": "string" },
+        "companyMobile": { "type": "string" },
+        "customerCareNumber": { "type": "string" },
+        "logoBase64": { "type": "string" },
+        "memberEmails": { "type": "array", "items": { "type": "string" } },
+        "autoBackupEnabled": { "type": "boolean" },
+        "clientUpdatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "companyId", "ownerUid", "ownerEmail", "ownerFullName", "ownerMobile", "ownerDob",
+        "ownerLoginId", "ownerPasswordHash", "ownerSealedPassword", "ownerRole",
+        "companyName", "tagline", "cinNumber", "gstNumber", "address",
+        "companyEmail", "companyMobile", "customerCareNumber", "logoBase64",
+        "memberEmails", "autoBackupEnabled", "clientUpdatedAtMillis", "createdAt", "updatedAt"
+      ]
+    },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated Blackworm Agritech employee profile and display preferences.",
+      "description": "Authenticated Blackworm employee profile and display preferences.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -21,6 +59,7 @@
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
+        "companyId": { "type": "string" },
         "appUserId": { "type": "string" },
         "assignedEmail": { "type": "string" },
         "recordTitle": { "type": "string" },
@@ -42,6 +81,7 @@
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
+        "companyId": { "type": "string" },
         "appUserId": { "type": "string" },
         "sharedWithTeam": { "type": "boolean" },
         "productName": { "type": "string" },
@@ -69,6 +109,7 @@
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
+        "companyId": { "type": "string" },
         "appUserId": { "type": "string" },
         "assignedEmail": { "type": "string" },
         "dealerName": { "type": "string" },
@@ -94,6 +135,7 @@
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
+        "companyId": { "type": "string" },
         "entityType": { "type": "string" },
         "recordId": { "type": "string" },
         "recordTitle": { "type": "string" },
@@ -118,7 +160,7 @@
     },
     "AppConfig": {
       "title": "AppConfig",
-      "description": "Company branding logo sync and Admin credential/backup vault configuration.",
+      "description": "Legacy branding logo sync and Admin credential/backup vault configuration.",
       "type": "object",
       "properties": {
         "configType": { "type": "string" },
@@ -143,6 +185,7 @@
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string" },
+        "companyId": { "type": "string" },
         "compressionAlgo": { "type": "string" },
         "sha256Checksum": { "type": "string" },
         "rawBytes": { "type": "integer" },
@@ -160,18 +203,186 @@
         "compressedBytes", "recordCount", "summaryLabel", "createdByName",
         "clientUpdatedAtMillis", "compressedPayloadBase64", "createdAt", "updatedAt"
       ]
+    },
+    "TeamNotice": {
+      "title": "TeamNotice",
+      "description": "Admin broadcasts and targeted employee activity alerts.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "companyId": { "type": "string" },
+        "recipientScope": { "type": "string" },
+        "assignedEmail": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "targetOfficerName": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "moduleName": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "actorIsAdmin": { "type": "boolean" },
+        "clientCreatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "recipientScope", "targetUserId", "targetOfficerName",
+        "title", "message", "moduleName", "actorName", "actorRole",
+        "actorIsAdmin", "clientCreatedAtMillis", "createdAt", "updatedAt"
+      ]
+    },
+    "CloudLoginIndex": {
+      "title": "CloudLoginIndex",
+      "description": "Non-PII credential lookup index enabling cross-device Login ID + Password verification across companies.",
+      "type": "object",
+      "properties": {
+        "indexId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "recordType": { "type": "string" },
+        "appUserId": { "type": "string" },
+        "loginIdLower": { "type": "string" },
+        "empCodeLower": { "type": "string" },
+        "autoCodeLower": { "type": "string" },
+        "emailLower": { "type": "string" },
+        "fullName": { "type": "string" },
+        "designation": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "accessDigest": { "type": "string" },
+        "accountStatus": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "clientUpdatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "indexId", "companyId", "companyName", "ownerUid", "recordType", "appUserId",
+        "loginIdLower", "empCodeLower", "autoCodeLower", "emailLower", "fullName",
+        "designation", "passwordHash", "accessDigest", "accountStatus", "deleted",
+        "clientUpdatedAtMillis", "createdAt", "updatedAt"
+      ]
+    },
+    "CompanyDeviceLink": {
+      "title": "CompanyDeviceLink",
+      "description": "Cryptographic proof-of-password link binding a signed-in Google device UID to an authorized company owner or employee session.",
+      "type": "object",
+      "properties": {
+        "linkId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "deviceUid": { "type": "string" },
+        "indexId": { "type": "string" },
+        "recordType": { "type": "string" },
+        "appUserId": { "type": "string" },
+        "accessSecret": { "type": "string" },
+        "accessDigestSnapshot": { "type": "string" },
+        "clientUpdatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "linkId", "companyId", "deviceUid", "indexId", "recordType", "appUserId",
+        "accessSecret", "accessDigestSnapshot", "clientUpdatedAtMillis", "createdAt", "updatedAt"
+      ]
+    },
+    "CompanyMember": {
+      "title": "CompanyMember",
+      "description": "Cloud Functions Admin SDK provisioned user directory entry isolated per companyId.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authUid": { "type": "string" },
+        "companyId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "designation": { "type": "string" },
+        "empCode": { "type": "string" },
+        "emailId": { "type": "string" },
+        "loginId": { "type": "string" },
+        "accountStatus": { "type": "string" },
+        "isOwnerAdmin": { "type": "boolean" },
+        "allowedModuleIds": { "type": "string" },
+        "deleted": { "type": "boolean" },
+        "clientUpdatedAtMillis": { "type": "integer" }
+      },
+      "required": [
+        "userId", "authUid", "companyId", "fullName", "mobileNumber",
+        "designation", "loginId", "accountStatus", "allowedModuleIds", "deleted"
+      ]
+    },
+    "ApprovalHistoryLog": {
+      "title": "ApprovalHistoryLog",
+      "description": "Immutable append-only audit log for daily KM punch submissions and ASM/Owner approvals or rejections.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "companyId": { "type": "string" },
+        "appUserId": { "type": "string" },
+        "targetRecordId": { "type": "string" },
+        "entityType": { "type": "string" },
+        "officerName": { "type": "string" },
+        "workDateKey": { "type": "string" },
+        "action": { "type": "string" },
+        "actorUserId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "remarks": { "type": "string" },
+        "clientCreatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "appUserId", "targetRecordId", "entityType", "officerName",
+        "workDateKey", "action", "actorUserId", "actorName", "actorRole",
+        "remarks", "clientCreatedAtMillis", "createdAt", "updatedAt"
+      ]
+    },
+    "UserLiveLocation": {
+      "title": "UserLiveLocation",
+      "description": "Owner-restricted live GPS coordinate snapshot for field team oversight.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "companyId": { "type": "string" },
+        "appUserId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "designation": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "addressHint": { "type": "string" },
+        "clientUpdatedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "appUserId", "fullName", "designation", "latitude",
+        "longitude", "accuracyMeters", "addressHint", "clientUpdatedAtMillis", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/company_accounts/{companyId}": { "schema": "CompanyAccount", "description": "Multi-tenant registered company account, branding, and Admin vault." },
+    "/company_users/{companyId}/members/{userId}": { "schema": "CompanyMember", "description": "Company-isolated employee accounts provisioned via Firebase Admin SDK Cloud Functions." },
+    "/cloud_login_index/{indexId}": { "schema": "CloudLoginIndex", "description": "Non-PII Login ID + Password verification index for cross-device login." },
+    "/company_device_links/{linkId}": { "schema": "CompanyDeviceLink", "description": "Verified device-to-company session link bound via SHA-256 access secret proof." },
     "/users/{userId}": { "schema": "UserProfile", "description": "Per-user employee profile document." },
     "/sync_user_forms/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Employee/User Forms." },
     "/sync_dealer_forms/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Dealership Applications." },
     "/sync_target_sheets/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Target & Collection Sheets." },
     "/sync_traveling_sheets/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Monthly Traveling Sheets." },
+    "/sync_collections/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Payment Collection Receipts." },
+    "/sync_daily_punches/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Daily Opening/Closing KM Logs and Approvals." },
+    "/sync_location_pins/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Independent Village/Shop Location Pins." },
+    "/sync_expenses/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Policy-Evaluated Daily Expense Claims and Approvals." },
+    "/sync_orders/{recordId}": { "schema": "SyncRecordEnvelope", "description": "Synced Multi-Stage Dealer Orders (Submitted -> Approved -> Packing -> Dispatched -> Delivered)." },
     "/price_list_items/{itemId}": { "schema": "PriceListItem", "description": "Synced Company Price List items." },
     "/outstanding_items/{itemId}": { "schema": "OutstandingItem", "description": "Synced Dealer Outstanding items." },
     "/sync_conflicts/{conflictId}": { "schema": "SyncConflict", "description": "Concurrent edit conflicts for Admin review." },
-    "/app_config/{configId}": { "schema": "AppConfig", "description": "Company branding and Admin cloud recovery config." },
-    "/cloud_backup_snapshots/{snapshotId}": { "schema": "CloudBackupSnapshot", "description": "GZIP compressed disaster-recovery cloud snapshots." }
+    "/app_config/{configId}": { "schema": "AppConfig", "description": "Legacy branding and Admin cloud recovery config." },
+    "/cloud_backup_snapshots/{snapshotId}": { "schema": "CloudBackupSnapshot", "description": "GZIP compressed disaster-recovery cloud snapshots." },
+    "/team_notices/{noticeId}": { "schema": "TeamNotice", "description": "Broadcasts and user/admin activity notices." },
+    "/approval_history_logs/{logId}": { "schema": "ApprovalHistoryLog", "description": "Immutable append-only approval audit history." },
+    "/user_live_locations/{locId}": { "schema": "UserLiveLocation", "description": "Latest team GPS coordinate snapshot readable by Owner/Admin." }
   }
 }

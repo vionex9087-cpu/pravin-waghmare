@@ -7,19 +7,38 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.AccessPermissionResolver
+import com.example.data.AdminRegisterRequest
 import com.example.data.AppNotificationRecord
+import com.example.data.ApprovalHistoryRecord
 import com.example.data.BackupCompressionStats
 import com.example.data.BlackwormDatabase
+import com.example.data.CloudAuthBackendClient
+import com.example.data.CloudBackendUnavailableException
 import com.example.data.CloudBackupSnapshotSummary
 import com.example.data.CloudConfigAndBackupService
 import com.example.data.CloudSyncEngine
+import com.example.data.CollectionReceiptRecord
+import com.example.data.CompanyProfileInfo
+import com.example.data.DailyPunchLogRecord
+import com.example.data.DailyWorkPolicy
 import com.example.data.DataProtectionBackupManager
 import com.example.data.DealerFormRecord
 import com.example.data.DesignationCatalog
+import com.example.data.ExpenseApprovalStatus
+import com.example.data.ExpenseCategory
+import com.example.data.ExpenseEntryRecord
+import com.example.data.FirebaseFunctionsAuthClient
 import com.example.data.FormsRepository
+import com.example.data.IndependentLocationPinRecord
+import com.example.data.LoginRateLimiter
+import com.example.data.OperationsAccessHelper
+import com.example.data.OrderLineItem
+import com.example.data.OrderRecord
+import com.example.data.OrderStatus
 import com.example.data.OutstandingItemRecord
 import com.example.data.PriceListItemRecord
 import com.example.data.RestoreVerificationReport
+import com.example.data.RoleAccessGuard
 import com.example.data.SyncConflictRecord
 import com.example.data.SyncOverviewState
 import com.example.data.SyncStatusCatalog
@@ -28,16 +47,22 @@ import com.example.data.TargetSheet
 import com.example.data.TargetSheetRepository
 import com.example.data.TravelingSheetRecord
 import com.example.data.UserFormRecord
+import com.example.data.UserLiveLocationRecord
 import com.example.data.UserProfile
 import com.example.data.UserProfileStore
+import com.example.data.UserProvisionRequest
+import com.example.data.UserProvisionResult
 import com.example.data.toDomain
+import com.example.data.toEntity
 import com.example.util.DocumentImportParser
 import com.example.util.GoogleAuthHelper
 import com.example.util.ImportedOutstandingRow
 import com.example.util.ImportedPriceRow
+import com.example.util.LocationCaptureHelper
 import com.example.util.NetworkMonitor
 import com.example.util.NotificationHelper
 import com.example.util.PasswordSecurity
+import com.example.util.PhotoStorageHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -46,6 +71,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +85,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -83,13 +110,21 @@ private data class SyncMetaState(
     val lastError: String = ""
 )
 
+private data class SyncSessionKey(
+    val isAuth: Boolean = false,
+    val isAdmin: Boolean = false,
+    val companyId: String = "",
+    val loggedInUserId: String = ""
+)
+
 class AppUserViewModel(
     private val appContext: Context,
     private val repository: TargetSheetRepository,
     private val formsRepository: FormsRepository,
     private val database: BlackwormDatabase,
     private val profileStore: UserProfileStore,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val cloudAuthClient: CloudAuthBackendClient = FirebaseFunctionsAuthClient(appContext)
 ) : ViewModel() {
 
     private val safeCoroutineHandler = CoroutineExceptionHandler { _, throwable ->
@@ -99,10 +134,13 @@ class AppUserViewModel(
     private val cloudSyncEngine = CloudSyncEngine(appContext, database)
     private val cloudBackupService = CloudConfigAndBackupService(appContext, database, profileStore)
     private val syncMetaFlow = MutableStateFlow(SyncMetaState())
+    private val pendingRetryUserIds = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var syncJob: Job? = null
     private var realtimeHandle: CloudSyncEngine.RealtimeSyncHandle? = null
     @Volatile
     private var pendingResyncRequested: Boolean = false
+    @Volatile
+    private var lastVerifiedCloudCompanyId: String = ""
 
     private val _backupStatsState = MutableStateFlow(BackupCompressionStats())
     val backupStatsState: StateFlow<BackupCompressionStats> = _backupStatsState.asStateFlow()
@@ -205,23 +243,32 @@ class AppUserViewModel(
                 allowedModuleIds = liveAllowed
             )
         } else {
+            val wasDeletedEmployee = !storedProfile.isAdmin &&
+                storedProfile.loggedInUserId.isNotBlank() &&
+                users != null
             val ownerRecord = if (storedProfile.isAdmin &&
                 storedProfile.loggedInUserId.isBlank() &&
-                users != null &&
-                storedProfile.fullName == "Pravin Kumar Waghmare"
+                users != null
             ) {
-                users.firstOrNull {
-                    !it.isDeleted &&
-                        (it.isOwnerAdmin || DesignationCatalog.isOwnerDesignation(it.designation)) &&
-                        it.fullName.isNotBlank()
-                }
+                users
+                    .filter {
+                        !it.isDeleted &&
+                            it.fullName.isNotBlank() &&
+                            (
+                                it.isOwnerAdmin ||
+                                    DesignationCatalog.isOwnerDesignation(it.designation) ||
+                                    (storedProfile.ownerLoginId.isNotBlank() &&
+                                        it.loginId.equals(storedProfile.ownerLoginId, ignoreCase = true))
+                                )
+                    }
+                    .maxByOrNull { it.updatedAtMillis }
             } else {
                 null
             }
             storedProfile.copy(
-                fullName = ownerRecord?.fullName?.ifBlank { storedProfile.fullName } ?: storedProfile.fullName,
-                role = ownerRecord?.designation?.ifBlank { storedProfile.role } ?: storedProfile.role,
-                isAuthenticated = storedProfile.isAuthenticated || devBypassActive
+                fullName = storedProfile.fullName.ifBlank { ownerRecord?.fullName.orEmpty() },
+                role = storedProfile.role.ifBlank { ownerRecord?.designation.orEmpty() }.ifBlank { DesignationCatalog.OWNER },
+                isAuthenticated = if (wasDeletedEmployee) false else (storedProfile.isAuthenticated || devBypassActive)
             )
         }
     }.catch { error ->
@@ -290,6 +337,83 @@ class AppUserViewModel(
         .catch { error ->
             if (error is CancellationException) throw error
             Log.w(TAG, "Error observing sync conflicts", error)
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    val collectionReceiptsState: StateFlow<List<CollectionReceiptRecord>> = formsRepository.observeCollectionReceipts()
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    val dailyPunchLogsState: StateFlow<List<DailyPunchLogRecord>> = formsRepository.observeDailyPunchLogs()
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    val approvalHistoryState: StateFlow<List<ApprovalHistoryRecord>> = formsRepository.observeApprovalHistory()
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    val independentLocationPinsState: StateFlow<List<IndependentLocationPinRecord>> = formsRepository.observeIndependentLocationPins()
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    val userLiveLocationsState: StateFlow<List<UserLiveLocationRecord>> = formsRepository.observeUserLiveLocations()
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    val expenseEntriesState: StateFlow<List<ExpenseEntryRecord>> = formsRepository.observeExpenseEntries()
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    val ordersState: StateFlow<List<OrderRecord>> = formsRepository.observeOrders()
+        .catch { error ->
+            if (error is CancellationException) throw error
             emit(emptyList())
         }
         .stateIn(
@@ -418,13 +542,26 @@ class AppUserViewModel(
         initialValue = emptyList()
     )
 
+    private val syncStatusCombinedFlow = combine(
+        syncMetaFlow,
+        cloudSyncEngine.realtimeTelemetry
+    ) { meta, rt -> meta to rt }
+
     val syncOverviewState: StateFlow<SyncOverviewState> = combine(
         networkMonitor.isOnline,
         firebaseUserFlow,
-        syncMetaFlow,
+        syncStatusCombinedFlow,
         syncItemsSummaryState,
         syncConflictsState
-    ) { isOnline, cloudUser, meta, items, conflicts ->
+    ) { isOnline, cloudUser, (meta, rt), items, conflicts ->
+        val realtimeActive = rt.isActive && isOnline && cloudUser != null
+        val rtLabel = when {
+            !isOnline -> "Offline (Local Cache Active)"
+            cloudUser == null -> "Not Connected"
+            rt.hasPendingWrites -> "Syncing Pending Changes..."
+            realtimeActive -> "Real-Time Live (${rt.activeListenerCount} streams)"
+            else -> "Connected"
+        }
         SyncOverviewState(
             isOnline = isOnline,
             isCloudLinked = cloudUser != null,
@@ -435,8 +572,13 @@ class AppUserViewModel(
             pendingCount = items.count { it.syncStatus == SyncStatusCatalog.PENDING_SYNC },
             failedCount = items.count { it.syncStatus == SyncStatusCatalog.SYNC_FAILED },
             openConflictCount = conflicts.count { it.status == "OPEN" },
-            lastSyncedAtMillis = meta.lastSyncedAtMillis,
-            lastError = meta.lastError
+            lastSyncedAtMillis = maxOf(meta.lastSyncedAtMillis, rt.lastServerAckMillis),
+            lastError = meta.lastError,
+            isRealtimeActive = realtimeActive,
+            hasPendingCloudWrites = rt.hasPendingWrites,
+            isFromCache = rt.isFromCache,
+            lastServerAckMillis = rt.lastServerAckMillis,
+            realtimeStatusLabel = rtLabel
         )
     }.catch { error ->
         if (error is CancellationException) throw error
@@ -448,6 +590,9 @@ class AppUserViewModel(
         initialValue = SyncOverviewState(isOnline = networkMonitor.checkCurrentlyOnline())
     )
 
+    val profileUpdateRequestsState: StateFlow<List<com.example.data.ProfileUpdateRequest>> =
+        com.example.data.ProfileUpdateRequestStore.requestsFlow
+
     val visibleNotificationsState: StateFlow<List<AppNotificationRecord>> = combine(
         formsRepository.observeNotifications()
             .catch { error ->
@@ -455,12 +600,107 @@ class AppUserViewModel(
                 Log.w(TAG, "Error observing notifications", error)
                 emit(emptyList())
             },
-        profileState
-    ) { allNotifications, profile ->
-        if (profile.isAdmin) {
-            allNotifications.filter { it.recipientScope == "ADMIN" || it.recipientScope == "ALL" }
-        } else {
-            allNotifications.filter { n ->
+        profileState,
+        ordersState,
+        dailyPunchLogsState,
+        expenseEntriesState,
+        profileUpdateRequestsState
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val allNotifications = values[0] as List<AppNotificationRecord>
+        val profile = values[1] as UserProfile
+        @Suppress("UNCHECKED_CAST")
+        val orders = values[2] as List<OrderRecord>
+        @Suppress("UNCHECKED_CAST")
+        val punchLogs = values[3] as List<DailyPunchLogRecord>
+        @Suppress("UNCHECKED_CAST")
+        val expenses = values[4] as List<ExpenseEntryRecord>
+        @Suppress("UNCHECKED_CAST")
+        val profileRequests = values[5] as List<com.example.data.ProfileUpdateRequest>
+
+        val sessionKey = com.example.data.NotificationLocalStateStore.sessionKeyFor(profile)
+        val canReviewTasks = profile.isAdmin || com.example.data.OperationsAccessHelper.canReviewApprovals(profile)
+
+        val pendingTaskNotices = buildList {
+            if (canReviewTasks) {
+                orders.filter { it.status == com.example.data.OrderStatus.SUBMITTED }.forEach { ord ->
+                    add(
+                        AppNotificationRecord(
+                            id = "task_order_${ord.id}",
+                            title = "Order Pending • ${ord.orderNo}",
+                            message = "${ord.dealerName} • ₹${ord.totalAmount.toInt()} (${ord.officerName})",
+                            moduleName = "Order",
+                            actorName = ord.officerName,
+                            recipientScope = "ADMIN",
+                            targetUserId = ord.userId,
+                            targetOfficerName = ord.officerName,
+                            isRead = false,
+                            createdAtMillis = ord.createdAtMillis
+                        )
+                    )
+                }
+                punchLogs.filter {
+                    it.status == com.example.data.PunchApprovalStatus.PENDING ||
+                        it.status == DailyWorkPolicy.STATUS_MISSED ||
+                        it.missedUnlockRequested
+                }.forEach { log ->
+                    val label = if (log.missedUnlockRequested) "Unlock Pending" else if (log.status == DailyWorkPolicy.STATUS_MISSED) "Missed Punch" else "KM Approval Pending"
+                    add(
+                        AppNotificationRecord(
+                            id = "task_punch_${log.id}",
+                            title = "$label • ${log.officerName}",
+                            message = "${log.dateLabel} • ${log.totalKm} KM",
+                            moduleName = "Daily KM",
+                            actorName = log.officerName,
+                            recipientScope = "ADMIN",
+                            targetUserId = log.userId,
+                            targetOfficerName = log.officerName,
+                            isRead = false,
+                            createdAtMillis = log.updatedAtMillis
+                        )
+                    )
+                }
+                expenses.filter { it.status == ExpenseApprovalStatus.PENDING }.forEach { exp ->
+                    add(
+                        AppNotificationRecord(
+                            id = "task_expense_${exp.id}",
+                            title = "Expense Pending • ${exp.officerName}",
+                            message = "${exp.expenseCategory} • ₹${exp.totalAmount.toInt()} (${exp.dateLabel})",
+                            moduleName = "Expense",
+                            actorName = exp.officerName,
+                            recipientScope = "ADMIN",
+                            targetUserId = exp.userId,
+                            targetOfficerName = exp.officerName,
+                            isRead = false,
+                            createdAtMillis = exp.updatedAtMillis
+                        )
+                    )
+                }
+                profileRequests.filter { it.status == com.example.data.ProfileUpdateStatus.PENDING }.forEach { req ->
+                    add(
+                        AppNotificationRecord(
+                            id = "task_profile_${req.id}",
+                            title = "Profile Update • ${req.requesterName}",
+                            message = req.summaryLine(),
+                            moduleName = "Profile",
+                            actorName = req.requesterName,
+                            recipientScope = "ADMIN",
+                            targetUserId = req.userId,
+                            targetOfficerName = req.requesterName,
+                            isRead = false,
+                            createdAtMillis = req.updatedAtMillis
+                        )
+                    )
+                }
+            }
+        }
+
+        val infoNotices = allNotifications.filter { n ->
+            if (n.isRead) return@filter false
+            if (com.example.data.NotificationLocalStateStore.isDismissed(appContext, n.id, sessionKey)) return@filter false
+            if (profile.isAdmin) {
+                n.recipientScope == "ADMIN" || n.recipientScope == "ALL"
+            } else {
                 n.recipientScope == "ALL" || (
                     n.recipientScope == "USER" && (
                         (profile.loggedInUserId.isNotBlank() && n.targetUserId == profile.loggedInUserId) ||
@@ -469,6 +709,14 @@ class AppUserViewModel(
                     )
             }
         }
+            .sortedByDescending { it.createdAtMillis }
+            .distinctBy { "${it.title.trim().lowercase()}|${it.message.trim().lowercase()}" }
+
+        val dedupedTasks = pendingTaskNotices
+            .sortedByDescending { it.createdAtMillis }
+            .distinctBy { it.id }
+
+        (dedupedTasks + infoNotices)
     }.catch { error ->
         if (error is CancellationException) throw error
         Log.w(TAG, "Error filtering notifications", error)
@@ -481,11 +729,14 @@ class AppUserViewModel(
 
     init {
         viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
-            runCatching { repository.ensureDefaultOwnerCredentials() }
-            val restored = runCatching { formsRepository.restoreVaultIfEmpty(appContext) }.getOrDefault(false)
-            val created = runCatching { formsRepository.ensureSheetsForAllUsers() }.getOrDefault(false)
-            if (restored || created) {
-                runCatching { formsRepository.syncVaultBackup(appContext) }
+            runCatching { com.example.data.ProfileUpdateRequestStore.load(appContext) }
+            val isRegistered = runCatching { profileStore.getOwnerVaultMetadata().isRegistered }.getOrDefault(false)
+            if (isRegistered) {
+                val restored = runCatching { formsRepository.restoreVaultIfEmpty(appContext) }.getOrDefault(false)
+                val created = runCatching { formsRepository.ensureSheetsForAllUsers() }.getOrDefault(false)
+                if (restored || created) {
+                    runCatching { formsRepository.syncVaultBackup(appContext) }
+                }
             }
             runCatching { refreshBackupStats() }
         }
@@ -495,23 +746,29 @@ class AppUserViewModel(
             combine(
                 networkMonitor.isOnline,
                 firebaseUserFlow,
-                profileState.map { it.isAuthenticated to it.isAdmin }
-            ) { online, user, authPair ->
-                Triple(online, user?.uid.orEmpty(), authPair)
+                profileState.map {
+                    SyncSessionKey(
+                        isAuth = it.isAuthenticated,
+                        isAdmin = it.isAdmin,
+                        companyId = it.companyId,
+                        loggedInUserId = it.loggedInUserId
+                    )
+                }
+            ) { online, user, sessionKey ->
+                Triple(online, user?.uid.orEmpty(), sessionKey)
             }
                 .distinctUntilChanged()
                 .catch { error ->
                     if (error is CancellationException) throw error
                     Log.w(TAG, "Auto-sync/realtime observer error", error)
                 }
-                .collect { (online, uid, authPair) ->
-                    val (isAuth, isAdmin) = authPair
+                .collect { (online, uid, sessionKey) ->
                     realtimeHandle?.stop()
                     realtimeHandle = null
                     if (online && uid.isNotBlank()) {
                         triggerBackgroundSync()
-                        if (isAuth) {
-                            val adminVaultHash = if (isAdmin) {
+                        if (sessionKey.isAuth) {
+                            val adminVaultHash = if (sessionKey.isAdmin) {
                                 runCatching { profileStore.getOwnerVaultMetadata().ownerPasswordHash }
                                     .getOrDefault("")
                             } else {
@@ -520,8 +777,14 @@ class AppUserViewModel(
                             realtimeHandle = runCatching {
                                 cloudSyncEngine.startRealtimeListeners(
                                     scope = viewModelScope,
-                                    isAdmin = isAdmin,
+                                    isAdmin = sessionKey.isAdmin,
                                     adminVaultHash = adminVaultHash,
+                                    companyId = sessionKey.companyId,
+                                    linkedAppUserId = sessionKey.loggedInUserId,
+                                    onCompanyIdSynced = ::handleSyncedCompanyId,
+                                    onCompanyAccountUpdated = { snap ->
+                                        runCatching { cloudBackupService.applyRemoteCompanyAccountSnapshot(snap) }
+                                    },
                                     onRemoteNotice = { notice ->
                                         val activeProfile = profileState.value
                                         val shouldNotify = if (activeProfile.isAdmin) {
@@ -560,6 +823,43 @@ class AppUserViewModel(
         }
     }
 
+    private fun handleSyncedCompanyId(remoteCompanyId: String) {
+        val clean = remoteCompanyId.trim()
+        if (clean.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+                repository.updateCompanyId(clean)
+            }
+        }
+    }
+
+    private suspend fun pruneUnusedLocalPhotos() {
+        runCatching {
+            val referenced = linkedSetOf<String>()
+            database.userFormDao().getAllSnapshotIncludingDeleted().forEach {
+                if (it.photoPath.isNotBlank()) referenced.add(it.photoPath)
+            }
+            database.dealerFormDao().getAllSnapshotIncludingDeleted().forEach {
+                if (it.photoPath.isNotBlank()) referenced.add(it.photoPath)
+            }
+            database.travelingSheetDao().getAllSnapshotIncludingDeleted().forEach {
+                if (it.photoPath.isNotBlank()) referenced.add(it.photoPath)
+            }
+            database.collectionReceiptDao().getAllSnapshotIncludingDeleted().forEach {
+                if (it.receiptPhotoPath.isNotBlank()) referenced.add(it.receiptPhotoPath)
+            }
+            database.dailyPunchLogDao().getAllSnapshotIncludingDeleted().forEach {
+                if (it.openingPhotoPath.isNotBlank()) referenced.add(it.openingPhotoPath)
+                if (it.closingPhotoPath.isNotBlank()) referenced.add(it.closingPhotoPath)
+                if (it.billPhotoPath.isNotBlank()) referenced.add(it.billPhotoPath)
+            }
+            val logo = runCatching { profileStore.getOwnerVaultMetadata().companyLogoPath }.getOrDefault("")
+            if (logo.isNotBlank()) referenced.add(logo)
+            if (referenced.isNotEmpty()) {
+                PhotoStorageHelper.pruneOrphanedPhotos(appContext, referenced)
+            }
+        }
+    }
+
     private fun currentOwnerUid(): String = currentFirebaseUser()?.uid.orEmpty()
 
     fun triggerBackgroundSync() {
@@ -574,31 +874,43 @@ class AppUserViewModel(
         syncJob = viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
             pendingResyncRequested = false
             syncMetaFlow.value = syncMetaFlow.value.copy(isSyncing = true, lastError = "")
-            val isCloudAdmin = profile.isAdmin && cloudSyncEngine.isCurrentUserCloudAdmin()
-            runCatching {
-                cloudBackupService.syncBrandingAndOwnerVault(
-                    isCloudAdmin = isCloudAdmin,
+            val companyRestore = runCatching {
+                cloudBackupService.syncAndRestoreCompanyForSignedInUser(
+                    isLocalAdminSession = profile.isAdmin && profile.isRegistered,
                     actorName = actorName,
                     signInAdminFromCloudIfMissing = false
+                ).getOrNull()
+            }.getOrNull()
+            val ownerMeta = runCatching { profileStore.getOwnerVaultMetadata() }.getOrNull()
+            val effectiveCompanyId = companyRestore?.companyId?.takeIf { it.isNotBlank() }
+                ?: ownerMeta?.companyId.orEmpty()
+            val isCloudAdmin = profile.isAdmin && (
+                companyRestore?.isCompanyOwner == true ||
+                    cloudSyncEngine.isCurrentUserCloudAdmin(effectiveCompanyId)
                 )
-            }
-            val adminVaultHash = if (isCloudAdmin) {
-                runCatching { profileStore.getOwnerVaultMetadata().ownerPasswordHash }.getOrDefault("")
-            } else {
-                ""
-            }
+            val adminVaultHash = if (isCloudAdmin) ownerMeta?.ownerPasswordHash.orEmpty() else ""
             val result = cloudSyncEngine.syncAll(
-                isAdmin = profile.isAdmin,
+                isAdmin = isCloudAdmin,
                 actorName = actorName,
                 isOnline = networkMonitor.isOnline.value,
-                adminVaultHash = adminVaultHash
+                adminVaultHash = adminVaultHash,
+                companyId = effectiveCompanyId,
+                linkedAppUserId = profile.loggedInUserId,
+                onCompanyIdSynced = ::handleSyncedCompanyId
             )
             result.onSuccess { res ->
                 if (res.pulledCount > 0 || res.pushedCount > 0) {
                     runCatching { formsRepository.syncVaultBackup(appContext) }
+                    pruneUnusedLocalPhotos()
                     refreshBackupStats()
                 }
                 if (isCloudAdmin) {
+                    runCatching {
+                        cloudBackupService.syncCompanyLoginIndex(
+                            companyId = effectiveCompanyId,
+                            meta = ownerMeta
+                        )
+                    }
                     val autoEnabled = runCatching { profileStore.getOwnerVaultMetadata().autoBackupEnabled }.getOrDefault(true)
                     if (autoEnabled) {
                         runCatching {
@@ -634,31 +946,43 @@ class AppUserViewModel(
         val actorName = profile.fullName.ifBlank { "User" }
         viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
             syncMetaFlow.value = syncMetaFlow.value.copy(isSyncing = true, lastError = "")
-            val isCloudAdmin = profile.isAdmin && cloudSyncEngine.isCurrentUserCloudAdmin()
-            if (currentFirebaseUser() != null && online) {
+            val companyRestore = if (currentFirebaseUser() != null && online) {
                 runCatching {
-                    cloudBackupService.syncBrandingAndOwnerVault(
-                        isCloudAdmin = isCloudAdmin,
+                    cloudBackupService.syncAndRestoreCompanyForSignedInUser(
+                        isLocalAdminSession = profile.isAdmin && profile.isRegistered,
                         actorName = actorName,
                         signInAdminFromCloudIfMissing = false
-                    )
-                }
-            }
-            val adminVaultHash = if (isCloudAdmin) {
-                runCatching { profileStore.getOwnerVaultMetadata().ownerPasswordHash }.getOrDefault("")
-            } else {
-                ""
-            }
+                    ).getOrNull()
+                }.getOrNull()
+            } else null
+            val ownerMeta = runCatching { profileStore.getOwnerVaultMetadata() }.getOrNull()
+            val effectiveCompanyId = companyRestore?.companyId?.takeIf { it.isNotBlank() }
+                ?: ownerMeta?.companyId.orEmpty()
+            val isCloudAdmin = profile.isAdmin && (
+                companyRestore?.isCompanyOwner == true ||
+                    cloudSyncEngine.isCurrentUserCloudAdmin(effectiveCompanyId)
+                )
+            val adminVaultHash = if (isCloudAdmin) ownerMeta?.ownerPasswordHash.orEmpty() else ""
             val result = cloudSyncEngine.syncAll(
-                isAdmin = profile.isAdmin,
+                isAdmin = isCloudAdmin,
                 actorName = actorName,
                 isOnline = online,
-                adminVaultHash = adminVaultHash
+                adminVaultHash = adminVaultHash,
+                companyId = effectiveCompanyId,
+                linkedAppUserId = profile.loggedInUserId,
+                onCompanyIdSynced = ::handleSyncedCompanyId
             )
             result.onSuccess { res ->
                 runCatching { formsRepository.syncVaultBackup(appContext) }
+                pruneUnusedLocalPhotos()
                 refreshBackupStats()
                 if (isCloudAdmin) {
+                    runCatching {
+                        cloudBackupService.syncCompanyLoginIndex(
+                            companyId = effectiveCompanyId,
+                            meta = ownerMeta
+                        )
+                    }
                     refreshCloudSnapshots()
                 }
                 syncMetaFlow.value = SyncMetaState(
@@ -775,32 +1099,296 @@ class AppUserViewModel(
         }
     }
 
+    private fun buildUserRetryKey(record: UserFormRecord): String {
+        val normName = record.fullName.trim().replace(Regex("\\s+"), " ").lowercase(java.util.Locale.US)
+        val digits = record.mobileNo.filter { it.isDigit() }
+        val mob10 = if (digits.length >= 10) digits.takeLast(10) else digits
+        val normLogin = record.loginId.trim().lowercase(java.util.Locale.US)
+        return "$normName|$mob10|$normLogin"
+    }
+
+    private suspend fun ensureFirebaseCloudSession(activityContext: Context? = null): Result<FirebaseUser> {
+        currentFirebaseUser()?.let { return Result.success(it) }
+        GoogleAuthHelper.trySilentRestore(appContext)?.let { return Result.success(it) }
+        if (activityContext != null) {
+            return GoogleAuthHelper.signInWithGoogle(activityContext)
+        }
+        return Result.failure(
+            IllegalStateException("Connect Google Cloud Sync to access your online Company database.")
+        )
+    }
+
+    private suspend fun ensureAdminCloudSession(
+        meta: UserProfileStore.OwnerVaultMetadata,
+        activityContext: Context? = null
+    ): Result<String> {
+        val rawCompanyId = meta.companyId.trim()
+        val hasCloudCompanyId = rawCompanyId.isNotBlank() && rawCompanyId != UserProfileStore.DEFAULT_COMPANY_ID
+        if (!hasCloudCompanyId && (!meta.isRegistered || cloudAuthClient !is FirebaseFunctionsAuthClient)) {
+            return Result.failure(IllegalStateException("Company is not registered in Cloud yet."))
+        }
+        if (cloudAuthClient !is FirebaseFunctionsAuthClient) {
+            return Result.success(rawCompanyId)
+        }
+
+        val uid = currentFirebaseUser()?.uid.orEmpty()
+        if (uid.isNotBlank()) {
+            val companyId = rawCompanyId.takeIf { it != UserProfileStore.DEFAULT_COMPANY_ID }.orEmpty()
+            if (companyId.isNotBlank() && lastVerifiedCloudCompanyId == companyId) {
+                return Result.success(companyId)
+            }
+            val syncedRes = cloudBackupService.ensureCompanySyncedBeforeUserWrite(
+                requestedCompanyId = rawCompanyId,
+                meta = meta,
+                actorName = meta.ownerFullName.ifBlank { "Owner" }
+            )
+            return syncedRes.onSuccess { resolved ->
+                lastVerifiedCloudCompanyId = resolved
+            }
+        }
+
+        // Try Cloud Functions token restore if deployed
+        val ownerLogin = meta.ownerLoginId.trim()
+        val unsealed = PasswordSecurity.unsealAdminViewPassword(meta.ownerSealedPassword)
+        if (ownerLogin.isNotBlank() && unsealed.isNotBlank()) {
+            val loginRes = cloudAuthClient.loginWithLoginId(ownerLogin, unsealed)
+            val loginData = loginRes.getOrNull()
+            if (loginData != null) {
+                val signIn = cloudAuthClient.signInWithCustomToken(loginData.customToken)
+                if (signIn.isSuccess) {
+                    val resolved = loginData.companyId.ifBlank { rawCompanyId }
+                    lastVerifiedCloudCompanyId = resolved
+                    return Result.success(resolved)
+                }
+            }
+        }
+
+        // Direct Firestore path: restore or prompt Google Sign-In session via CredentialManager
+        val fbUserRes = ensureFirebaseCloudSession(activityContext)
+        if (fbUserRes.isFailure) {
+            return Result.failure(
+                fbUserRes.exceptionOrNull()
+                    ?: IllegalStateException("Admin cloud session expired. Connect Google Sync or re-login as Admin with internet.")
+            )
+        }
+        val syncedRes = cloudBackupService.ensureCompanySyncedBeforeUserWrite(
+            requestedCompanyId = rawCompanyId,
+            meta = meta,
+            actorName = meta.ownerFullName.ifBlank { "Owner" }
+        )
+        return syncedRes.onSuccess { resolved ->
+            lastVerifiedCloudCompanyId = resolved
+        }
+    }
+
+    private suspend fun syncExistingUserToCloudBackend(
+        userId: String,
+        newRawPassword: String = ""
+    ): Result<UserProvisionResult> {
+        val meta = profileStore.getOwnerVaultMetadata()
+        if (!networkMonitor.checkCurrentlyOnline()) {
+            return Result.failure(IllegalStateException("Internet connection required to update user in Cloud."))
+        }
+        val companyId = ensureAdminCloudSession(meta).getOrElse { return Result.failure(it) }
+        val entity = database.userFormDao().getById(userId)
+            ?: return Result.failure(IllegalArgumentException("User record not found."))
+        val cleanNewPass = newRawPassword.trim()
+        val effectiveRecord = if (cleanNewPass.isNotBlank()) {
+            entity.toDomain().copy(
+                password = PasswordSecurity.sealAdminViewPassword(cleanNewPass),
+                passwordHash = PasswordSecurity.hashPassword(cleanNewPass),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        } else {
+            entity.toDomain()
+        }
+        val payloadJson = cloudSyncEngine.buildSanitizedUserPayloadJson(
+            record = effectiveRecord,
+            createdAtMillis = entity.createdAtMillis,
+            updatedAtMillis = System.currentTimeMillis(),
+            isCloudAdmin = true,
+            adminVaultHash = meta.ownerPasswordHash,
+            adminUid = currentOwnerUid().ifBlank { "admin_$companyId" },
+            companyId = companyId
+        )
+        val req = UserProvisionRequest(
+            companyId = companyId,
+            userId = effectiveRecord.id,
+            fullName = effectiveRecord.fullName,
+            mobileNumber = effectiveRecord.mobileNo,
+            designation = effectiveRecord.designation.ifBlank { effectiveRecord.systemRole.ifBlank { "Field Officer" } },
+            loginId = effectiveRecord.loginId,
+            password = cleanNewPass,
+            empCode = effectiveRecord.empCode,
+            autoCodeLabel = effectiveRecord.autoCodeLabel,
+            emailId = effectiveRecord.emailId,
+            accountStatus = effectiveRecord.accountStatus.ifBlank { "ACTIVE" },
+            allowedModuleIds = effectiveRecord.allowedModuleIds,
+            isOwnerAdmin = effectiveRecord.isOwnerAdmin,
+            payloadJson = payloadJson,
+            actorName = profileState.value.fullName.ifBlank { meta.ownerFullName }.ifBlank { "Owner" }
+        )
+        val fnRes = cloudAuthClient.createCompanyUser(req)
+        if (fnRes.isSuccess) return fnRes
+        val err = fnRes.exceptionOrNull()
+        if (err is CloudBackendUnavailableException && cloudAuthClient is FirebaseFunctionsAuthClient) {
+            return cloudBackupService.upsertDirectCompanyUserInCloud(
+                req = req,
+                passwordHash = effectiveRecord.passwordHash,
+                sealedLocalPassword = effectiveRecord.password,
+                companyNameOverride = meta.companyProfile.displayCompanyName
+            )
+        }
+        return fnRes
+    }
+
     fun saveUserForm(record: UserFormRecord, onResult: (Result<String>) -> Unit) {
         val actor = profileState.value
+        if (!actor.isAdmin) {
+            onResult(Result.failure(SecurityException("Only Admin can create or update user accounts")))
+            return
+        }
         val ownerUid = currentOwnerUid()
-        viewModelScope.launch {
-            val result = formsRepository.saveUserForm(
-                record = record,
+        viewModelScope.launch(safeCoroutineHandler) {
+            val retryKey = buildUserRetryKey(record)
+            val recordWithStableId = if (record.id.isBlank()) {
+                val reusedId = pendingRetryUserIds[retryKey] ?: java.util.UUID.randomUUID().toString().also {
+                    pendingRetryUserIds[retryKey] = it
+                }
+                record.copy(id = reusedId)
+            } else {
+                record
+            }
+
+            // 1. Validate all constraints and resolve codes/permissions/hashes without writing locally yet
+            val preparedRes = formsRepository.prepareUserFormForCloudProvision(
+                record = recordWithStableId,
                 actorName = actor.fullName,
                 ownerUid = ownerUid
             )
+            val prepared = preparedRes.getOrElse { err ->
+                onResult(Result.failure(err))
+                return@launch
+            }
+
+            // 2. Require active internet & Cloud Company registration (never save users only locally)
+            if (!networkMonitor.checkCurrentlyOnline()) {
+                onResult(
+                    Result.failure(
+                        IllegalStateException("Internet connection is required to create or update users in Cloud. Connect and tap SAVE to retry.")
+                    )
+                )
+                return@launch
+            }
+
+            val meta = runCatching { profileStore.getOwnerVaultMetadata() }.getOrNull()
+                ?: UserProfileStore.OwnerVaultMetadata()
+            val companyIdRes = ensureAdminCloudSession(meta)
+            val companyId = companyIdRes.getOrElse { err ->
+                onResult(Result.failure(err))
+                return@launch
+            }
+
+            // 3. Serialize sanitized payload (without plaintext password) & provision to Cloud
+            val sanitizedPayload = cloudSyncEngine.buildSanitizedUserPayloadJson(
+                record = prepared.normalizedRecord,
+                createdAtMillis = prepared.createdAtMillis,
+                updatedAtMillis = prepared.updatedAtMillis,
+                isCloudAdmin = true,
+                adminVaultHash = meta.ownerPasswordHash,
+                adminUid = currentOwnerUid().ifBlank { "admin_$companyId" },
+                companyId = companyId
+            )
+            val provisionReq = UserProvisionRequest(
+                companyId = companyId,
+                userId = prepared.resolvedId,
+                fullName = prepared.normalizedRecord.fullName,
+                mobileNumber = prepared.normalizedRecord.mobileNo,
+                designation = prepared.normalizedRecord.designation
+                    .ifBlank { prepared.normalizedRecord.systemRole }
+                    .ifBlank { "Field Officer" },
+                loginId = prepared.normalizedRecord.loginId,
+                password = record.password.trim(),
+                empCode = prepared.normalizedRecord.empCode,
+                autoCodeLabel = prepared.normalizedRecord.autoCodeLabel,
+                emailId = prepared.normalizedRecord.emailId,
+                accountStatus = prepared.normalizedRecord.accountStatus.ifBlank { "ACTIVE" },
+                allowedModuleIds = prepared.normalizedRecord.allowedModuleIds,
+                isOwnerAdmin = prepared.normalizedRecord.isOwnerAdmin,
+                payloadJson = sanitizedPayload,
+                actorName = actor.fullName.ifBlank { meta.ownerFullName }.ifBlank { "Owner" }
+            )
+            val fnProvision = cloudAuthClient.createCompanyUser(provisionReq)
+            val cloudProvision = if (fnProvision.isFailure &&
+                fnProvision.exceptionOrNull() is CloudBackendUnavailableException &&
+                cloudAuthClient is FirebaseFunctionsAuthClient
+            ) {
+                cloudBackupService.upsertDirectCompanyUserInCloud(
+                    req = provisionReq,
+                    passwordHash = prepared.normalizedRecord.passwordHash,
+                    sealedLocalPassword = prepared.normalizedRecord.password,
+                    companyNameOverride = meta.companyProfile.displayCompanyName
+                )
+            } else {
+                fnProvision
+            }
+            val provisionResult = cloudProvision.getOrElse { err ->
+                // Do NOT persist locally when backend fails; retain retryKey -> id for duplicate-safe retry
+                onResult(Result.failure(err))
+                return@launch
+            }
+
+            pendingRetryUserIds.remove(retryKey)
+
+            // 4. Backend confirmed! Now persist synced user profile & default sheets locally
+            val result = formsRepository.commitPreparedUserForm(
+                prepared = prepared,
+                markSyncedAtMillis = provisionResult.serverUpdatedAtMillis.coerceAtLeast(System.currentTimeMillis()),
+                ownerUidOverride = currentOwnerUid()
+            )
             result.onSuccess { savedId ->
-                if (actor.isAdmin &&
-                    (record.isOwnerAdmin || DesignationCatalog.isOwnerDesignation(record.designation))
-                ) {
+                val savedEntity = runCatching { database.userFormDao().getById(savedId) }.getOrNull()
+                val ownerMeta = runCatching { profileStore.getOwnerVaultMetadata() }.getOrNull()
+                val matchesOwnerLogin = ownerMeta != null &&
+                    savedEntity?.loginId?.trim()?.isNotBlank() == true &&
+                    savedEntity.loginId.trim().equals(ownerMeta.ownerLoginId, ignoreCase = true)
+                val isOwnerRecord = record.isOwnerAdmin ||
+                    DesignationCatalog.isOwnerDesignation(record.designation) ||
+                    record.systemRole.equals("Owner (MD)", ignoreCase = true) ||
+                    matchesOwnerLogin
+                if (actor.isAdmin && isOwnerRecord) {
                     val cleanOwnerName = record.fullName.trim()
                     val cleanOwnerRole = record.designation.trim().ifBlank { DesignationCatalog.OWNER }
-                    val cleanEmpCode = record.empCode.trim()
+                    val cleanEmpCode = prepared.normalizedRecord.empCode
                     if (cleanOwnerName.isNotEmpty()) {
                         runCatching {
                             repository.updateUserProfile(cleanOwnerName, cleanOwnerRole, cleanEmpCode)
                         }
                     }
+                    runCatching {
+                        val metaNow = ownerMeta ?: profileStore.getOwnerVaultMetadata()
+                        val rawPass = record.password.trim().ifBlank {
+                            PasswordSecurity.unsealAdminViewPassword(savedEntity?.password.orEmpty())
+                        }
+                        val ownerLogin = savedEntity?.loginId?.trim().orEmpty()
+                        val loginChanged = ownerLogin.isNotBlank() &&
+                            !ownerLogin.equals(metaNow.ownerLoginId, ignoreCase = true)
+                        val passChanged = rawPass.length >= 4 &&
+                            (metaNow.ownerPasswordHash.isBlank() ||
+                                !PasswordSecurity.verifyPassword(rawPass, metaNow.ownerPasswordHash))
+                        if ((loginChanged || passChanged) && rawPass.length >= 4) {
+                            repository.setupOwnerCredentials(
+                                fullName = cleanOwnerName.ifBlank { metaNow.ownerFullName },
+                                loginId = ownerLogin.ifBlank { metaNow.ownerLoginId },
+                                rawPassword = rawPass
+                            )
+                        }
+                    }
                 }
                 formsRepository.syncVaultBackup(appContext)
                 triggerBackgroundSync()
-                val targetName = record.fullName.trim()
-                val codeDisplay = record.empCode.ifBlank { record.autoCodeLabel }
+                val targetName = prepared.normalizedRecord.fullName
+                val codeDisplay = prepared.normalizedRecord.empCode.ifBlank { prepared.normalizedRecord.autoCodeLabel }
                 dispatchUpdateNotifications(
                     actor = actor,
                     moduleName = "User Form",
@@ -825,9 +1413,59 @@ class AppUserViewModel(
             onResult(Result.failure(SecurityException("Only Owner can change user status")))
             return
         }
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
+            if (!networkMonitor.checkCurrentlyOnline()) {
+                onResult(Result.failure(IllegalStateException("Internet connection required to update user status in Cloud.")))
+                return@launch
+            }
+            val meta = profileStore.getOwnerVaultMetadata()
+            val companyId = ensureAdminCloudSession(meta).getOrElse {
+                onResult(Result.failure(it))
+                return@launch
+            }
+            val fnRes = cloudAuthClient.setCompanyUserStatus(companyId, userId, active)
+            val cloudRes = if (fnRes.isFailure &&
+                fnRes.exceptionOrNull() is CloudBackendUnavailableException &&
+                cloudAuthClient is FirebaseFunctionsAuthClient
+            ) {
+                val existingEntity = database.userFormDao().getById(userId)
+                val actorName = profileState.value.fullName.ifBlank { meta.ownerFullName }.ifBlank { "Owner" }
+                val updatedPayload = if (existingEntity != null) {
+                    val updatedRec = existingEntity.toDomain().copy(
+                        accountStatus = if (active) "ACTIVE" else "INACTIVE",
+                        updatedByName = actorName,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    cloudSyncEngine.buildSanitizedUserPayloadJson(
+                        record = updatedRec,
+                        createdAtMillis = existingEntity.createdAtMillis,
+                        updatedAtMillis = updatedRec.updatedAtMillis,
+                        isCloudAdmin = true,
+                        adminVaultHash = meta.ownerPasswordHash,
+                        adminUid = currentOwnerUid().ifBlank { "admin_$companyId" },
+                        companyId = companyId
+                    )
+                } else ""
+                cloudBackupService.setDirectCompanyUserStatusInCloud(
+                    companyId = companyId,
+                    userId = userId,
+                    active = active,
+                    actorName = actorName,
+                    updatedPayloadJson = updatedPayload
+                )
+            } else {
+                fnRes
+            }
+            if (cloudRes.isFailure) {
+                onResult(Result.failure(cloudRes.exceptionOrNull() ?: IllegalStateException("Failed to update status")))
+                return@launch
+            }
             val res = formsRepository.setUserActiveStatus(userId, active)
             res.onSuccess {
+                val ack = cloudRes.getOrNull()?.serverUpdatedAtMillis ?: System.currentTimeMillis()
+                runCatching {
+                    database.userFormDao().updateSyncState(userId, SyncStatusCatalog.SYNCED, "", ack)
+                }
                 formsRepository.syncVaultBackup(appContext)
                 triggerBackgroundSync()
             }
@@ -844,9 +1482,23 @@ class AppUserViewModel(
             onResult(Result.failure(SecurityException("Only Owner can reset passwords")))
             return
         }
+        val clean = newPassword.trim()
+        if (clean.length < 4) {
+            onResult(Result.failure(IllegalArgumentException("Password must be at least 4 characters")))
+            return
+        }
         viewModelScope.launch(safeCoroutineHandler) {
-            val res = formsRepository.resetUserPassword(userId, newPassword)
+            val cloudRes = syncExistingUserToCloudBackend(userId, newRawPassword = clean)
+            if (cloudRes.isFailure) {
+                onResult(Result.failure(cloudRes.exceptionOrNull() ?: IllegalStateException("Failed to reset password in Cloud")))
+                return@launch
+            }
+            val res = formsRepository.resetUserPassword(userId, clean)
             res.onSuccess {
+                val ack = cloudRes.getOrNull()?.serverUpdatedAtMillis ?: System.currentTimeMillis()
+                runCatching {
+                    database.userFormDao().updateSyncState(userId, SyncStatusCatalog.SYNCED, "", ack)
+                }
                 formsRepository.syncVaultBackup(appContext)
                 triggerBackgroundSync()
             }
@@ -863,13 +1515,43 @@ class AppUserViewModel(
             onResult(Result.failure(SecurityException("Only Owner can change designation")))
             return
         }
-        viewModelScope.launch {
-            val res = formsRepository.updateUserDesignation(userId, newDesignation)
-            res.onSuccess {
-                formsRepository.syncVaultBackup(appContext)
-                triggerBackgroundSync()
+        val clean = newDesignation.trim()
+        if (clean.isEmpty()) {
+            onResult(Result.failure(IllegalArgumentException("Designation is required")))
+            return
+        }
+        viewModelScope.launch(safeCoroutineHandler) {
+            if (!networkMonitor.checkCurrentlyOnline()) {
+                onResult(Result.failure(IllegalStateException("Internet connection required to update designation in Cloud.")))
+                return@launch
             }
-            onResult(res)
+            val prevEntity = database.userFormDao().getById(userId)
+            val res = formsRepository.updateUserDesignation(userId, clean)
+            if (res.isFailure) {
+                onResult(res)
+                return@launch
+            }
+            val cloudRes = syncExistingUserToCloudBackend(userId)
+            if (cloudRes.isFailure) {
+                if (prevEntity != null) {
+                    runCatching { database.userFormDao().upsert(prevEntity) }
+                }
+                onResult(Result.failure(cloudRes.exceptionOrNull() ?: IllegalStateException("Failed to update designation in Cloud.")))
+                return@launch
+            }
+            cloudRes.onSuccess { prov ->
+                runCatching {
+                    database.userFormDao().updateSyncState(
+                        userId,
+                        SyncStatusCatalog.SYNCED,
+                        "",
+                        prov.serverUpdatedAtMillis.coerceAtLeast(System.currentTimeMillis())
+                    )
+                }
+            }
+            formsRepository.syncVaultBackup(appContext)
+            triggerBackgroundSync()
+            onResult(Result.success(Unit))
         }
     }
 
@@ -882,13 +1564,38 @@ class AppUserViewModel(
             onResult(Result.failure(SecurityException("Only Owner can change permissions")))
             return
         }
-        viewModelScope.launch {
-            val res = formsRepository.updateUserPermissions(userId, moduleIds)
-            res.onSuccess {
-                formsRepository.syncVaultBackup(appContext)
-                triggerBackgroundSync()
+        viewModelScope.launch(safeCoroutineHandler) {
+            if (!networkMonitor.checkCurrentlyOnline()) {
+                onResult(Result.failure(IllegalStateException("Internet connection required to update permissions in Cloud.")))
+                return@launch
             }
-            onResult(res)
+            val prevEntity = database.userFormDao().getById(userId)
+            val res = formsRepository.updateUserPermissions(userId, moduleIds)
+            if (res.isFailure) {
+                onResult(res)
+                return@launch
+            }
+            val cloudRes = syncExistingUserToCloudBackend(userId)
+            if (cloudRes.isFailure) {
+                if (prevEntity != null) {
+                    runCatching { database.userFormDao().upsert(prevEntity) }
+                }
+                onResult(Result.failure(cloudRes.exceptionOrNull() ?: IllegalStateException("Failed to update permissions in Cloud.")))
+                return@launch
+            }
+            cloudRes.onSuccess { prov ->
+                runCatching {
+                    database.userFormDao().updateSyncState(
+                        userId,
+                        SyncStatusCatalog.SYNCED,
+                        "",
+                        prov.serverUpdatedAtMillis.coerceAtLeast(System.currentTimeMillis())
+                    )
+                }
+            }
+            formsRepository.syncVaultBackup(appContext)
+            triggerBackgroundSync()
+            onResult(Result.success(Unit))
         }
     }
 
@@ -898,8 +1605,53 @@ class AppUserViewModel(
             onResult(Result.failure(SecurityException("Only Owner can delete user forms")))
             return
         }
-        viewModelScope.launch {
-            val res = formsRepository.deleteUserForm(id, actor.fullName.ifBlank { "Owner" })
+        viewModelScope.launch(safeCoroutineHandler) {
+            if (!networkMonitor.checkCurrentlyOnline()) {
+                onResult(Result.failure(IllegalStateException("Internet connection required to delete user from Cloud.")))
+                return@launch
+            }
+            val meta = profileStore.getOwnerVaultMetadata()
+            val companyId = ensureAdminCloudSession(meta).getOrElse {
+                onResult(Result.failure(it))
+                return@launch
+            }
+            val actorName = actor.fullName.ifBlank { "Owner" }
+            val fnRes = cloudAuthClient.deleteCompanyUser(companyId, id, actorName)
+            val cloudRes = if (fnRes.isFailure &&
+                fnRes.exceptionOrNull() is CloudBackendUnavailableException &&
+                cloudAuthClient is FirebaseFunctionsAuthClient
+            ) {
+                val existingEntity = database.userFormDao().getById(id)
+                val deletedPayload = if (existingEntity != null) {
+                    val deletedRec = existingEntity.toDomain().copy(
+                        isDeleted = true,
+                        updatedByName = actorName,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    cloudSyncEngine.buildSanitizedUserPayloadJson(
+                        record = deletedRec,
+                        createdAtMillis = existingEntity.createdAtMillis,
+                        updatedAtMillis = deletedRec.updatedAtMillis,
+                        isCloudAdmin = true,
+                        adminVaultHash = meta.ownerPasswordHash,
+                        adminUid = currentOwnerUid().ifBlank { "admin_$companyId" },
+                        companyId = companyId
+                    )
+                } else ""
+                cloudBackupService.deleteDirectCompanyUserInCloud(
+                    companyId = companyId,
+                    userId = id,
+                    actorName = actorName,
+                    deletedPayloadJson = deletedPayload
+                )
+            } else {
+                fnRes
+            }
+            if (cloudRes.isFailure) {
+                onResult(Result.failure(cloudRes.exceptionOrNull() ?: IllegalStateException("Failed to delete user on Cloud")))
+                return@launch
+            }
+            val res = formsRepository.deleteUserForm(id, actorName)
             res.onSuccess {
                 formsRepository.syncVaultBackup(appContext)
                 triggerBackgroundSync()
@@ -1032,19 +1784,32 @@ class AppUserViewModel(
         }
     }
 
-    fun saveImportedPriceList(rows: List<ImportedPriceRow>, onResult: (Result<Int>) -> Unit) {
+    fun saveImportedPriceList(
+        rows: List<ImportedPriceRow>,
+        onResult: (Result<Int>) -> Unit,
+        replaceAllPrevious: Boolean = true
+    ) {
         val actor = profileState.value
         val ownerUid = currentOwnerUid()
-        val records = rows.filter { it.productName.isNotBlank() }.map { row ->
+        val records = rows.filter { it.productName.isNotBlank() }.mapIndexed { index, row ->
+            val basicVal = row.basicRate.replace(",", "").toDoubleOrNull() ?: 0.0
+            val gstVal = row.gstPercent.replace(",", "").toDoubleOrNull() ?: 0.0
+            val rawDealerRate = row.dealerRate.replace(",", "").toDoubleOrNull() ?: 0.0
+            val resolvedDealerRate = if (rawDealerRate > 0.0) rawDealerRate else if (basicVal > 0.0) basicVal * (1.0 + gstVal / 100.0) else 0.0
             PriceListItemRecord(
                 userId = actor.loggedInUserId,
                 ownerUid = ownerUid,
+                srNo = row.srNo.trim(),
                 productName = row.productName.trim(),
+                productGrade = row.productGrade.trim(),
                 packSize = row.packSize.trim(),
+                basicRate = basicVal,
                 mrp = row.mrp.replace(",", "").toDoubleOrNull() ?: 0.0,
-                dealerRate = row.dealerRate.replace(",", "").toDoubleOrNull() ?: 0.0,
-                gstPercent = row.gstPercent.replace(",", "").toDoubleOrNull() ?: 0.0,
+                dealerRate = resolvedDealerRate,
+                gstPercent = gstVal,
                 category = row.category.trim(),
+                effectivePeriod = row.effectivePeriod.trim(),
+                sortOrder = index + 1,
                 notes = row.notes.trim(),
                 updatedByName = actor.fullName.ifBlank { "User" }
             )
@@ -1053,13 +1818,16 @@ class AppUserViewModel(
             val res = formsRepository.savePriceListBatch(
                 items = records,
                 actorName = actor.fullName.ifBlank { "User" },
-                ownerUid = ownerUid
+                ownerUid = ownerUid,
+                replaceAllPrevious = replaceAllPrevious
             )
-            res.onSuccess {
-                formsRepository.syncVaultBackup(appContext)
-                triggerBackgroundSync()
-            }
             onResult(res)
+            res.onSuccess {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { formsRepository.syncVaultBackup(appContext) }
+                    triggerBackgroundSync()
+                }
+            }
         }
     }
 
@@ -1101,7 +1869,11 @@ class AppUserViewModel(
         }
     }
 
-    fun saveImportedOutstandingList(rows: List<ImportedOutstandingRow>, onResult: (Result<Int>) -> Unit) {
+    fun saveImportedOutstandingList(
+        rows: List<ImportedOutstandingRow>,
+        onResult: (Result<Int>) -> Unit,
+        removeMissingDealers: Boolean = false
+    ) {
         val actor = profileState.value
         val ownerUid = currentOwnerUid()
         val records = rows.filter { it.dealerName.isNotBlank() }.map { row ->
@@ -1122,7 +1894,8 @@ class AppUserViewModel(
             val res = formsRepository.saveOutstandingBatch(
                 items = records,
                 actorName = actor.fullName.ifBlank { "User" },
-                ownerUid = ownerUid
+                ownerUid = ownerUid,
+                removeMissingDealers = removeMissingDealers
             )
             res.onSuccess {
                 formsRepository.syncVaultBackup(appContext)
@@ -1145,22 +1918,46 @@ class AppUserViewModel(
     }
 
     fun markNotificationRead(id: String) {
+        if (id.isBlank() || id.startsWith("task_")) return
+        val profile = profileState.value
         viewModelScope.launch {
-            formsRepository.markNotificationRead(id)
+            formsRepository.markNotificationRead(id, profile)
+            runCatching {
+                cloudSyncEngine.pushTeamNoticeReadStates(
+                    noticeIds = listOf(id),
+                    isOnline = networkMonitor.checkCurrentlyOnline()
+                )
+            }
         }
     }
 
     fun markAllNotificationsRead() {
         val profile = profileState.value
         viewModelScope.launch {
-            formsRepository.markAllNotificationsRead(profile)
+            val readIds = formsRepository.markAllNotificationsRead(profile)
+            if (readIds.isNotEmpty()) {
+                runCatching {
+                    cloudSyncEngine.pushTeamNoticeReadStates(
+                        noticeIds = readIds,
+                        isOnline = networkMonitor.checkCurrentlyOnline()
+                    )
+                }
+            }
         }
     }
 
     fun clearNotifications() {
         val profile = profileState.value
         viewModelScope.launch {
-            formsRepository.clearNotifications(profile)
+            val clearedIds = formsRepository.clearNotifications(profile)
+            if (clearedIds.isNotEmpty()) {
+                runCatching {
+                    cloudSyncEngine.pushTeamNoticeReadStates(
+                        noticeIds = clearedIds,
+                        isOnline = networkMonitor.checkCurrentlyOnline()
+                    )
+                }
+            }
         }
     }
 
@@ -1199,7 +1996,8 @@ class AppUserViewModel(
             val pushRes = cloudSyncEngine.queueOrPushTeamNotice(
                 record = saved,
                 assignedEmail = targetUser?.emailId.orEmpty(),
-                isOnline = networkMonitor.checkCurrentlyOnline()
+                isOnline = networkMonitor.checkCurrentlyOnline(),
+                companyId = actor.companyId
             )
             if (pushRes.isFailure) {
                 onResult(
@@ -1211,6 +2009,84 @@ class AppUserViewModel(
             } else {
                 onResult(Result.success(Unit))
             }
+        }
+    }
+
+    fun submitProfileUpdateRequest(
+        request: com.example.data.ProfileUpdateRequest,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val actor = profileState.value
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+            val normalized = request.copy(
+                userId = request.userId.ifBlank { actor.loggedInUserId },
+                requesterName = request.requesterName.ifBlank { actor.fullName },
+                status = com.example.data.ProfileUpdateStatus.PENDING,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            com.example.data.ProfileUpdateRequestStore.upsert(appContext, normalized)
+            dispatchUpdateNotifications(
+                actor = actor,
+                moduleName = "Profile Update",
+                adminTitle = "Profile Update Request: ${normalized.requesterName}",
+                adminMessage = normalized.summaryLine(),
+                userTitle = "Profile Update Submitted",
+                userMessage = "Sent to Owner / ASM for approval.",
+                targetUserId = normalized.userId,
+                targetOfficerName = normalized.requesterName
+            )
+            withContext(Dispatchers.Main) { onResult(Result.success(Unit)) }
+        }
+    }
+
+    fun reviewProfileUpdateRequest(
+        requestId: String,
+        approve: Boolean,
+        remark: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val actor = profileState.value
+        if (!com.example.data.ProfileUpdateRequestStore.canApproveProfileUpdates(actor)) {
+            onResult(Result.failure(SecurityException("Only Owner or ASM can approve profile updates")))
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
+            val status = if (approve) com.example.data.ProfileUpdateStatus.APPROVED else com.example.data.ProfileUpdateStatus.REJECTED
+            val updatedReq = com.example.data.ProfileUpdateRequestStore.updateStatus(
+                context = appContext,
+                requestId = requestId,
+                status = status,
+                reviewedByName = actor.fullName.ifBlank { actor.role },
+                remark = remark.trim()
+            )
+            if (updatedReq == null) {
+                withContext(Dispatchers.Main) {
+                    onResult(Result.failure(IllegalArgumentException("Profile update request not found")))
+                }
+                return@launch
+            }
+            if (approve) {
+                val allUsers = runCatching { database.userFormDao().getAllSnapshot() }.getOrDefault(emptyList())
+                val targetEntity = allUsers.firstOrNull { u ->
+                    (updatedReq.userId.isNotBlank() && u.id == updatedReq.userId) ||
+                        (updatedReq.requesterName.isNotBlank() && u.fullName.equals(updatedReq.requesterName, ignoreCase = true))
+                }
+                if (targetEntity != null) {
+                    val patched = updatedReq.applyTo(targetEntity.toDomain())
+                    formsRepository.saveUserForm(patched, actorName = actor.fullName.ifBlank { actor.role })
+                }
+            }
+            dispatchUpdateNotifications(
+                actor = actor,
+                moduleName = "Profile Update",
+                adminTitle = "Profile Update $status: ${updatedReq.requesterName}",
+                adminMessage = "Reviewed by ${actor.fullName.ifBlank { actor.role }}.",
+                userTitle = "Profile Update $status",
+                userMessage = if (approve) "Your profile changes have been approved and applied." else "Your profile update was rejected. ${remark.trim()}".trim(),
+                targetUserId = updatedReq.userId,
+                targetOfficerName = updatedReq.requesterName
+            )
+            withContext(Dispatchers.Main) { onResult(Result.success(Unit)) }
         }
     }
 
@@ -1227,35 +2103,33 @@ class AppUserViewModel(
         val actorClean = actor.fullName.trim()
         val actorRoleClean = actor.role.ifBlank { if (actor.isAdmin) "Owner" else "Officer" }
         val targetClean = targetOfficerName.trim()
-        val isTargetingSelf =
-            (actor.loggedInUserId.isNotBlank() && targetUserId == actor.loggedInUserId) ||
-                (actorClean.isNotEmpty() && targetClean.equals(actorClean, ignoreCase = true))
 
-        if (!actor.isAdmin) {
-            val savedAdmin = formsRepository.recordNotification(
-                AppNotificationRecord(
-                    title = adminTitle,
-                    message = adminMessage,
-                    moduleName = moduleName,
-                    actorName = actorClean,
-                    actorRole = actorRoleClean,
-                    actorIsAdmin = false,
-                    recipientScope = "ADMIN",
-                    targetUserId = targetUserId,
-                    targetOfficerName = targetClean
-                )
+        // Always publish ADMIN-scoped cloud notice so other devices logged into Admin/Owner (including same login!) receive it in real time.
+        val savedAdmin = formsRepository.recordNotification(
+            AppNotificationRecord(
+                title = adminTitle,
+                message = adminMessage,
+                moduleName = moduleName,
+                actorName = actorClean,
+                actorRole = actorRoleClean,
+                actorIsAdmin = actor.isAdmin,
+                recipientScope = "ADMIN",
+                targetUserId = targetUserId,
+                targetOfficerName = targetClean
             )
-            NotificationHelper.showLocalNotification(appContext, adminTitle, adminMessage)
-            runCatching {
-                cloudSyncEngine.queueOrPushTeamNotice(
-                    record = savedAdmin,
-                    assignedEmail = "",
-                    isOnline = networkMonitor.isOnline.value
-                )
-            }
+        )
+        NotificationHelper.showLocalNotification(appContext, adminTitle, adminMessage)
+        runCatching {
+            cloudSyncEngine.queueOrPushTeamNotice(
+                record = savedAdmin,
+                assignedEmail = "",
+                isOnline = networkMonitor.isOnline.value,
+                companyId = actor.companyId
+            )
         }
 
-        if ((actor.isAdmin || !isTargetingSelf) && (targetUserId.isNotBlank() || targetClean.isNotEmpty()) && !isTargetingSelf) {
+        // Also publish USER-scoped cloud notice when targeting a specific user (even if same login on another device!)
+        if (targetUserId.isNotBlank() || targetClean.isNotEmpty()) {
             val savedUser = formsRepository.recordNotification(
                 AppNotificationRecord(
                     title = userTitle,
@@ -1269,7 +2143,9 @@ class AppUserViewModel(
                     targetOfficerName = targetClean
                 )
             )
-            NotificationHelper.showLocalNotification(appContext, userTitle, userMessage)
+            if (actor.isAdmin || targetUserId != actor.loggedInUserId) {
+                NotificationHelper.showLocalNotification(appContext, userTitle, userMessage)
+            }
             val assignedEmail = runCatching {
                 when {
                     targetUserId.isNotBlank() ->
@@ -1281,12 +2157,15 @@ class AppUserViewModel(
                     else -> ""
                 }
             }.getOrDefault("")
-            runCatching {
-                cloudSyncEngine.queueOrPushTeamNotice(
-                    record = savedUser,
-                    assignedEmail = assignedEmail,
-                    isOnline = networkMonitor.isOnline.value
-                )
+            if (actor.isAdmin) {
+                runCatching {
+                    cloudSyncEngine.queueOrPushTeamNotice(
+                        record = savedUser,
+                        assignedEmail = assignedEmail,
+                        isOnline = networkMonitor.isOnline.value,
+                        companyId = actor.companyId
+                    )
+                }
             }
         }
     }
@@ -1348,19 +2227,21 @@ class AppUserViewModel(
             return
         }
 
-        viewModelScope.launch(safeCoroutineHandler) {
-            // 1. Check local Owner/Admin credentials first
-            if (repository.verifyOwnerLogin(cleanId, cleanPass)) {
-                viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
-                    if (currentFirebaseUser() == null && networkMonitor.checkCurrentlyOnline()) {
-                        GoogleAuthHelper.trySilentRestore(appContext)
-                    }
-                    triggerBackgroundSync()
-                }
-                onResult(Result.success("Logged in as Admin"))
-                return@launch
-            }
+        LoginRateLimiter.checkAllowed(appContext, cleanId).onFailure { lockErr ->
+            onResult(Result.failure(lockErr))
+            return
+        }
 
+        fun finishAuthResult(result: Result<String>, countFailure: Boolean = true) {
+            if (result.isSuccess) {
+                LoginRateLimiter.recordSuccess(appContext, cleanId)
+            } else if (countFailure) {
+                LoginRateLimiter.recordFailure(appContext, cleanId)
+            }
+            onResult(result)
+        }
+
+        viewModelScope.launch(safeCoroutineHandler) {
             fun findUserByLogin(list: List<UserFormRecord>): UserFormRecord? = list.firstOrNull { u ->
                 (u.loginId.isNotBlank() && u.loginId.equals(cleanId, ignoreCase = true)) ||
                     (u.emailId.isNotBlank() && u.emailId.equals(cleanId, ignoreCase = true)) ||
@@ -1368,243 +2249,591 @@ class AppUserViewModel(
                     u.autoCodeLabel.equals(cleanId, ignoreCase = true)
             }
 
-            suspend fun syncWithCurrentCloudSession(): Boolean {
-                val isCloudAdmin = cloudSyncEngine.isCurrentUserCloudAdmin()
-                runCatching {
-                    cloudBackupService.syncBrandingAndOwnerVault(
-                        isCloudAdmin = isCloudAdmin,
-                        actorName = cleanId,
-                        signInAdminFromCloudIfMissing = false
-                    )
+            suspend fun attemptOfflineCachedLogin(): Result<String> {
+                if (repository.verifyOwnerLogin(cleanId, cleanPass)) {
+                    runCatching { profileStore.cacheLocalOwnerSealedPasswordIfMatches(cleanPass) }
+                    return Result.success("Logged in as Admin (Offline)")
                 }
-                val adminVaultHash = if (isCloudAdmin) {
-                    runCatching { profileStore.getOwnerVaultMetadata().ownerPasswordHash }.getOrDefault("")
-                } else {
-                    ""
+                val users = database.userFormDao().getAllSnapshot().map { it.toDomain() }
+                val matched = findUserByLogin(users)
+                if (matched != null) {
+                    if (!matched.accountStatus.equals("ACTIVE", ignoreCase = true)) {
+                        return Result.failure(IllegalStateException("Account is deactivated. Contact Admin."))
+                    }
+                    val storedCred = matched.passwordHash.ifBlank { matched.password }
+                    if (storedCred.isNotBlank() && PasswordSecurity.verifyPassword(cleanPass, storedCred)) {
+                        val switchRes = repository.switchToUser(matched)
+                        return if (switchRes.isSuccess) {
+                            runCatching { formsRepository.syncVaultBackup(appContext) }
+                            refreshBackupStats()
+                            Result.success("Logged in as ${matched.fullName}")
+                        } else {
+                            Result.failure(switchRes.exceptionOrNull() ?: IllegalStateException("Login failed"))
+                        }
+                    }
+                    return Result.failure(IllegalArgumentException("Invalid Login ID or Password"))
                 }
-                cloudSyncEngine.syncAll(
-                    isAdmin = isCloudAdmin,
-                    actorName = cleanId,
-                    isOnline = true,
-                    adminVaultHash = adminVaultHash
+                return Result.failure(
+                    IllegalStateException("Account not found on this device. Connect to Internet to sign in.")
                 )
-                return if (isCloudAdmin && repository.verifyOwnerLogin(cleanId, cleanPass)) {
-                    runCatching { formsRepository.syncVaultBackup(appContext) }
-                    refreshBackupStats()
-                    triggerBackgroundSync()
-                    true
-                } else {
-                    false
-                }
             }
 
-            var users = database.userFormDao().getAllSnapshot().map { it.toDomain() }
-            var matched = findUserByLogin(users)
+            val online = networkMonitor.checkCurrentlyOnline()
+            if (online) {
+                // 1. Try Cloud Functions endpoint first if deployed
+                val cloudLoginRes = cloudAuthClient.loginWithLoginId(cleanId, cleanPass)
+                if (cloudLoginRes.isSuccess) {
+                    val resp = cloudLoginRes.getOrThrow()
+                    val tokenSignIn = cloudAuthClient.signInWithCustomToken(resp.customToken)
+                    if (tokenSignIn.isFailure) {
+                        finishAuthResult(
+                            Result.failure(
+                                tokenSignIn.exceptionOrNull() ?: IllegalStateException("Failed to sign in with Firebase Custom Token")
+                            ),
+                            countFailure = false
+                        )
+                        return@launch
+                    }
 
-            // 2. If found locally, authenticate directly with Login ID + Password without redundant Email prompts
-            if (matched != null) {
-                if (!matched.accountStatus.equals("ACTIVE", ignoreCase = true)) {
-                    onResult(Result.failure(IllegalStateException("Account is deactivated. Contact Admin.")))
-                    return@launch
-                }
-                val storedCred = matched.passwordHash.ifBlank { matched.password }
-                if (storedCred.isNotBlank() && PasswordSecurity.verifyPassword(cleanPass, storedCred)) {
-                    val registeredEmail = matched.emailId.trim().lowercase(java.util.Locale.US)
-                    val currentCloud = currentFirebaseUser()
-                    val currentEmail = currentCloud?.email?.trim()?.lowercase(java.util.Locale.US).orEmpty()
-                    val isCloudAdmin = currentCloud != null && cloudSyncEngine.isCurrentUserCloudAdmin()
-                    val hasMismatchedEmployeeEmail =
-                        registeredEmail.isNotBlank() &&
-                            currentCloud != null &&
-                            !isCloudAdmin &&
-                            currentEmail != registeredEmail
-
-                    if (hasMismatchedEmployeeEmail) {
-                        if (networkMonitor.checkCurrentlyOnline()) {
-                            GoogleAuthHelper.signOutCloud(appContext)
-                            val authRes = GoogleAuthHelper.signInWithGoogle(activityContext)
-                            if (authRes.isFailure) {
-                                onResult(
-                                    Result.failure(
-                                        IllegalStateException(
-                                            authRes.exceptionOrNull()?.localizedMessage
-                                                ?: "Select registered Gmail '$registeredEmail' to sync this profile."
-                                        )
-                                    )
-                                )
-                                return@launch
-                            }
-                            val pickedEmail = authRes.getOrNull()?.email?.trim()?.lowercase(java.util.Locale.US).orEmpty()
-                            if (pickedEmail != registeredEmail && !cloudSyncEngine.isCurrentUserCloudAdmin()) {
-                                GoogleAuthHelper.signOutCloud(appContext)
-                                onResult(
-                                    Result.failure(
-                                        IllegalArgumentException(
-                                            "Login ID '$cleanId' is registered to '$registeredEmail', not '$pickedEmail'. Select your registered Gmail ID."
-                                        )
-                                    )
-                                )
-                                return@launch
-                            }
-                            syncWithCurrentCloudSession()
-                            users = database.userFormDao().getAllSnapshot().map { it.toDomain() }
-                            matched = findUserByLogin(users) ?: matched
-                        } else {
-                            // Clear mismatched Firebase session so background sync never pushes under another employee's email
-                            GoogleAuthHelper.signOutCloud(appContext)
+                    // Restore Company ID, branding profile, and company logo automatically
+                    profileStore.updateCompanyId(resp.companyId)
+                    profileStore.updateCompanyProfile(resp.companyProfile)
+                    lastVerifiedCloudCompanyId = resp.companyId
+                    if (resp.logoBase64.isNotBlank()) {
+                        val savedLogo = PhotoStorageHelper.saveLogoFromBase64(appContext, resp.logoBase64)
+                        if (savedLogo.isNotBlank()) {
+                            profileStore.updateCompanyLogoPath(
+                                savedLogo,
+                                resp.companyProfile.updatedAtMillis.coerceAtLeast(1L)
+                            )
                         }
                     }
 
-                    val finalMatched = matched
-                    val switchRes = repository.switchToUser(finalMatched)
+                    if (resp.isAdmin) {
+                        val resolvedHash = resp.ownerPasswordHash.ifBlank { PasswordSecurity.hashPassword(cleanPass) }
+                        profileStore.restoreOwnerVaultFromCloud(
+                            fullName = resp.ownerFullName.ifBlank { resp.fullName }.ifBlank { "Owner" },
+                            loginId = resp.ownerLoginId.ifBlank { resp.loginId }.ifBlank { cleanId },
+                            passwordHash = resolvedHash,
+                            role = resp.ownerRole.ifBlank { resp.designation }.ifBlank { DesignationCatalog.OWNER },
+                            autoBackupEnabled = resp.autoBackupEnabled,
+                            signInImmediately = true,
+                            remoteUpdatedAtMillis = resp.companyProfile.updatedAtMillis,
+                            companyId = resp.companyId,
+                            ownerMobile = resp.ownerMobile,
+                            ownerEmail = resp.ownerEmail.ifBlank { resp.emailId },
+                            ownerDob = resp.ownerDob,
+                            sealedPassword = PasswordSecurity.sealAdminViewPassword(cleanPass),
+                            companyProfile = resp.companyProfile
+                        )
+                        runCatching { formsRepository.syncVaultBackup(appContext) }
+                        refreshBackupStats()
+                        triggerBackgroundSync()
+                        finishAuthResult(Result.success("Logged in as Admin (${resp.companyId})"))
+                        return@launch
+                    }
+
+                    // Employee session: load only authorized modules & company/user data
+                    val parsedPayload = cloudSyncEngine.parseUserFormFromPayloadJson(resp.userPayloadJson)
+                    val existingLocal = if (resp.userId.isNotBlank()) {
+                        database.userFormDao().getById(resp.userId)?.toDomain()
+                    } else null
+                    val now = System.currentTimeMillis()
+                    val resolvedEmpId = resp.userId.ifBlank { existingLocal?.id.orEmpty() }
+                        .ifBlank { "emp_${resp.uid.take(24)}" }
+                    val resolvedEmp = (parsedPayload ?: existingLocal ?: UserFormRecord()).copy(
+                        id = resolvedEmpId,
+                        fullName = resp.fullName.ifBlank { parsedPayload?.fullName.orEmpty() }.ifBlank { cleanId },
+                        designation = resp.designation.ifBlank { parsedPayload?.designation.orEmpty() }.ifBlank { "Field Officer" },
+                        empCode = resp.empCode.ifBlank { parsedPayload?.empCode.orEmpty() },
+                        loginId = resp.loginId.ifBlank { cleanId },
+                        emailId = resp.emailId.ifBlank { parsedPayload?.emailId.orEmpty() },
+                        password = "",
+                        passwordHash = PasswordSecurity.hashPassword(cleanPass),
+                        accountStatus = "ACTIVE",
+                        isOwnerAdmin = false,
+                        allowedModuleIds = resp.allowedModuleIds.ifBlank {
+                            parsedPayload?.allowedModuleIds.orEmpty().ifBlank {
+                                AccessPermissionResolver.serializeModuleIds(
+                                    AccessPermissionResolver.defaultUserModuleIds()
+                                )
+                            }
+                        },
+                        ownerUid = resp.uid,
+                        photoPath = existingLocal?.photoPath.orEmpty(),
+                        syncStatus = SyncStatusCatalog.SYNCED,
+                        syncError = "",
+                        syncedAtMillis = now,
+                        updatedAtMillis = maxOf(parsedPayload?.updatedAtMillis ?: 0L, now)
+                    )
+                    database.userFormDao().upsert(
+                        resolvedEmp.toEntity(
+                            resolvedId = resolvedEmp.id,
+                            createdAt = existingLocal?.createdAtMillis ?: resolvedEmp.createdAtMillis,
+                            updatedAt = resolvedEmp.updatedAtMillis
+                        )
+                    )
+                    val switchRes = repository.switchToUser(resolvedEmp)
                     switchRes.onSuccess {
                         runCatching { formsRepository.syncVaultBackup(appContext) }
                         refreshBackupStats()
-                        viewModelScope.launch(Dispatchers.IO + safeCoroutineHandler) {
-                            val activeCloud = currentFirebaseUser()
-                                ?: GoogleAuthHelper.trySilentRestore(appContext)
-                            if (activeCloud != null && networkMonitor.checkCurrentlyOnline()) {
-                                triggerBackgroundSync()
-                            }
-                        }
-                        onResult(Result.success("Logged in as ${finalMatched.fullName}"))
+                        triggerBackgroundSync()
+                        finishAuthResult(Result.success("Logged in as ${resolvedEmp.fullName}"))
                     }.onFailure { err ->
-                        onResult(Result.failure(err))
+                        finishAuthResult(Result.failure(err), countFailure = false)
                     }
                     return@launch
-                }
-                // Password didn't match local cache: if online & cloud session exists, refresh silently once
-                if (networkMonitor.checkCurrentlyOnline()) {
-                    val silentCloud = currentFirebaseUser()
-                        ?: GoogleAuthHelper.trySilentRestore(appContext)
-                    if (silentCloud != null) {
-                        if (syncWithCurrentCloudSession()) {
-                            onResult(Result.success("Logged in as Admin"))
+                } else {
+                    val err = cloudLoginRes.exceptionOrNull()
+                    if (err !is CloudBackendUnavailableException) {
+                        // Server explicitly rejected credentials or deactivated/deleted user -> surface immediately
+                        finishAuthResult(Result.failure(err ?: IllegalArgumentException("Invalid Login ID or Password")))
+                        return@launch
+                    }
+
+                    // 2. Direct Cloud Firestore multi-device login via Login Index + Device Link Proof
+                    if (cloudAuthClient is FirebaseFunctionsAuthClient) {
+                        val fbUserRes = ensureFirebaseCloudSession(activityContext)
+                        val fbUser = fbUserRes.getOrNull()
+                        if (fbUser == null) {
+                            // If this phone already has a verified local account (e.g. pre-cloud local use), allow local fallback
+                            val cachedTry = attemptOfflineCachedLogin()
+                            if (cachedTry.isSuccess) {
+                                finishAuthResult(cachedTry)
+                            } else {
+                                finishAuthResult(
+                                    Result.failure(
+                                        fbUserRes.exceptionOrNull()
+                                            ?: IllegalStateException("Select a Google account on this device once to connect to Company Cloud.")
+                                    ),
+                                    countFailure = false
+                                )
+                            }
                             return@launch
                         }
-                        users = database.userFormDao().getAllSnapshot().map { it.toDomain() }
-                        matched = findUserByLogin(users)
-                    }
-                }
-            }
 
-            // 3. On a fresh device anywhere in India, sync from Cloud using Google Sign-In matching Admin's registered Email ID
-            if (matched == null) {
-                val online = networkMonitor.checkCurrentlyOnline()
-                if (!online) {
-                    onResult(
-                        Result.failure(
-                            IllegalStateException("User not found on this device. Connect to Internet to sync from Cloud.")
-                        )
-                    )
-                    return@launch
-                }
+                        val linkRes = cloudBackupService.authenticateAndLinkViaLoginIndex(cleanId, cleanPass)
+                        if (linkRes.isSuccess) {
+                            val match = linkRes.getOrThrow()
+                            lastVerifiedCloudCompanyId = match.companyId
+                            if (match.recordType.equals("OWNER", ignoreCase = true)) {
+                                runCatching { formsRepository.syncVaultBackup(appContext) }
+                                refreshBackupStats()
+                                refreshCloudSnapshots()
+                                triggerBackgroundSync()
+                                finishAuthResult(Result.success("Logged in as Admin (${match.companyId})"))
+                                return@launch
+                            }
 
-                val existingOrSilentUser = currentFirebaseUser()
-                    ?: GoogleAuthHelper.trySilentRestore(appContext)
-                if (existingOrSilentUser != null) {
-                    if (syncWithCurrentCloudSession()) {
-                        onResult(Result.success("Logged in as Admin"))
-                        return@launch
-                    }
-                    users = database.userFormDao().getAllSnapshot().map { it.toDomain() }
-                    matched = findUserByLogin(users)
-                }
-
-                var triedAccountPicker = false
-                var pickedEmail = ""
-                if (matched == null) {
-                    triedAccountPicker = true
-                    // Clear any stale/different Gmail credential so employee can pick their registered Gmail cleanly
-                    GoogleAuthHelper.signOutCloud(appContext)
-                    val authRes = GoogleAuthHelper.signInWithGoogle(activityContext)
-                    if (authRes.isFailure) {
-                        val errMsg = authRes.exceptionOrNull()?.localizedMessage
-                            ?: "Unable to verify Gmail for Login ID '$cleanId'."
-                        onResult(Result.failure(IllegalStateException(errMsg)))
-                        return@launch
-                    }
-                    pickedEmail = authRes.getOrNull()?.email?.trim()?.lowercase(java.util.Locale.US).orEmpty()
-                    if (syncWithCurrentCloudSession()) {
-                        onResult(Result.success("Logged in as Admin"))
-                        return@launch
-                    }
-                    users = database.userFormDao().getAllSnapshot().map { it.toDomain() }
-                    matched = findUserByLogin(users)
-                }
-
-                if (matched == null && triedAccountPicker) {
-                    GoogleAuthHelper.signOutCloud(appContext)
-                    onResult(
-                        Result.failure(
-                            IllegalArgumentException(
-                                if (pickedEmail.isNotBlank()) {
-                                    "No profile found for Login ID '$cleanId' with Gmail '$pickedEmail'. Verify your Login ID and registered Email ID with Admin."
-                                } else {
-                                    "No profile found for Login ID '$cleanId'. Ask Admin to create/sync your profile."
-                                }
+                            // Employee: hydrate full UserFormRecord from Cloud immediately
+                            val parsedPayload = cloudSyncEngine.parseUserFormFromPayloadJson(match.userPayloadJson)
+                            val existingLocal = if (match.appUserId.isNotBlank()) {
+                                database.userFormDao().getById(match.appUserId)?.toDomain()
+                            } else null
+                            val now = System.currentTimeMillis()
+                            val syncedStamp = match.userUpdatedAtMillis.takeIf { it > 0L } ?: now
+                            val resolvedEmpId = match.appUserId.ifBlank { existingLocal?.id.orEmpty() }
+                                .ifBlank { "emp_${fbUser.uid.take(24)}" }
+                            val resolvedEmp = (parsedPayload ?: existingLocal ?: UserFormRecord()).copy(
+                                id = resolvedEmpId,
+                                fullName = parsedPayload?.fullName?.ifBlank { match.fullName }.orEmpty().ifBlank { cleanId },
+                                designation = parsedPayload?.designation?.ifBlank { match.designation }.orEmpty().ifBlank { "Field Officer" },
+                                empCode = parsedPayload?.empCode.orEmpty(),
+                                loginId = parsedPayload?.loginId?.ifBlank { match.loginIdLower }.orEmpty().ifBlank { cleanId },
+                                emailId = parsedPayload?.emailId?.ifBlank { match.emailLower }.orEmpty(),
+                                password = "",
+                                passwordHash = PasswordSecurity.hashPassword(cleanPass),
+                                accountStatus = "ACTIVE",
+                                isOwnerAdmin = false,
+                                allowedModuleIds = parsedPayload?.allowedModuleIds.orEmpty().ifBlank {
+                                    existingLocal?.allowedModuleIds.orEmpty().ifBlank {
+                                        AccessPermissionResolver.serializeModuleIds(
+                                            AccessPermissionResolver.defaultUserModuleIds()
+                                        )
+                                    }
+                                },
+                                ownerUid = match.userOwnerUid.ifBlank { existingLocal?.ownerUid.orEmpty() },
+                                photoPath = existingLocal?.photoPath.orEmpty(),
+                                syncStatus = SyncStatusCatalog.SYNCED,
+                                syncError = "",
+                                syncedAtMillis = syncedStamp,
+                                updatedAtMillis = maxOf(parsedPayload?.updatedAtMillis ?: 0L, syncedStamp)
                             )
-                        )
-                    )
-                    return@launch
+                            database.userFormDao().upsert(
+                                resolvedEmp.toEntity(
+                                    resolvedId = resolvedEmp.id,
+                                    createdAt = existingLocal?.createdAtMillis ?: resolvedEmp.createdAtMillis,
+                                    updatedAt = resolvedEmp.updatedAtMillis
+                                )
+                            )
+                            val switchRes = repository.switchToUser(resolvedEmp)
+                            switchRes.onSuccess {
+                                runCatching { formsRepository.syncVaultBackup(appContext) }
+                                refreshBackupStats()
+                                triggerBackgroundSync()
+                                finishAuthResult(Result.success("Logged in as ${resolvedEmp.fullName}"))
+                            }.onFailure { switchErr ->
+                                finishAuthResult(Result.failure(switchErr), countFailure = false)
+                            }
+                            return@launch
+                        } else {
+                            val linkErr = linkRes.exceptionOrNull()
+                            if (linkErr !is NoSuchElementException) {
+                                // Wrong password or deactivated in Cloud -> reject immediately
+                                finishAuthResult(Result.failure(linkErr ?: IllegalArgumentException("Invalid Login ID or Password")))
+                                return@launch
+                            }
+                            // NO_INDEX_MATCH: allow pre-cloud local device fallback only if local matches, and push to cloud
+                            val localFallback = attemptOfflineCachedLogin()
+                            if (localFallback.isSuccess) {
+                                triggerBackgroundSync()
+                                finishAuthResult(localFallback)
+                            } else {
+                                finishAuthResult(
+                                    Result.failure(
+                                        IllegalArgumentException("Account not found in Cloud. Verify Login ID and Password or ask Admin to save your User Form.")
+                                    )
+                                )
+                            }
+                            return@launch
+                        }
+                    }
+                    // Mock backend fallback (unit tests)
                 }
             }
 
-            val targetUser = matched ?: run {
-                onResult(Result.failure(IllegalArgumentException("Invalid Login ID or Password")))
-                return@launch
-            }
-            if (!targetUser.accountStatus.equals("ACTIVE", ignoreCase = true)) {
-                onResult(Result.failure(IllegalStateException("Account is deactivated. Contact Admin.")))
-                return@launch
-            }
-
-            val registeredEmail = targetUser.emailId.trim().lowercase(java.util.Locale.US)
-            val currentCloud = currentFirebaseUser()
-            val currentEmail = currentCloud?.email?.trim()?.lowercase(java.util.Locale.US).orEmpty()
-            val isCloudAdmin = currentCloud != null && cloudSyncEngine.isCurrentUserCloudAdmin()
-            if (registeredEmail.isNotBlank() && currentCloud != null && !isCloudAdmin && currentEmail != registeredEmail) {
-                GoogleAuthHelper.signOutCloud(appContext)
-                onResult(
-                    Result.failure(
-                        IllegalArgumentException(
-                            "Login ID '$cleanId' belongs to Gmail '$registeredEmail', not '$currentEmail'."
-                        )
-                    )
-                )
-                return@launch
-            }
-
-            val storedCred = targetUser.passwordHash.ifBlank { targetUser.password }
-            if (storedCred.isBlank() || !PasswordSecurity.verifyPassword(cleanPass, storedCred)) {
-                onResult(Result.failure(IllegalArgumentException("Invalid Login ID or Password")))
-                return@launch
-            }
-
-            val switchRes = repository.switchToUser(targetUser)
-            switchRes.onSuccess {
-                runCatching { formsRepository.syncVaultBackup(appContext) }
-                refreshBackupStats()
-                if (currentFirebaseUser() != null && networkMonitor.checkCurrentlyOnline()) {
-                    triggerBackgroundSync()
-                }
-                onResult(Result.success("Logged in as ${targetUser.fullName}"))
-            }.onFailure { err ->
-                onResult(Result.failure(err))
-            }
+            // 3. Offline / test-backend fallback for previously synced device records
+            val offlineRes = attemptOfflineCachedLogin()
+            val errMsg = offlineRes.exceptionOrNull()?.message.orEmpty()
+            val shouldCountFailure = errMsg.contains("Invalid", ignoreCase = true) ||
+                errMsg.contains("deactivated", ignoreCase = true) ||
+                errMsg.contains("not found", ignoreCase = true)
+            finishAuthResult(offlineRes, countFailure = shouldCountFailure)
         }
     }
 
     /**
-     * Triggers Android's saved-email Google account picker directly (zero manual email typing).
-     * Selecting any Gmail ID immediately restores existing Admin/User data or auto-creates & signs in the user.
+     * New Company & Admin Registration flow inside the mobile app:
+     * Calls Cloud Function `registerCompanyAdmin` (if deployed) or falls back seamlessly to
+     * direct Cloud Firestore registration (`/company_accounts`, `/cloud_login_index`, `/company_device_links`)
+     * to generate a permanent unique Company ID and sync across all mobile devices in real time.
+     */
+    fun registerNewCompanyAndAdmin(
+        activityContext: Context,
+        fullName: String,
+        mobileNumber: String,
+        emailId: String,
+        dateOfBirth: String,
+        loginId: String,
+        password: String,
+        confirmPassword: String,
+        companyName: String = "",
+        @Suppress("UNUSED_PARAMETER") linkGoogleCloud: Boolean = true,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val cleanName = fullName.trim()
+        val cleanMobile = mobileNumber.filter { it.isDigit() }
+        val cleanEmail = emailId.trim().lowercase(java.util.Locale.US)
+        val cleanDob = dateOfBirth.trim()
+        val cleanLoginId = loginId.trim()
+        val cleanPass = password.trim()
+        val cleanConfirm = confirmPassword.trim()
+
+        val validationError = when {
+            cleanName.isEmpty() -> IllegalArgumentException("Full Name is required")
+            cleanMobile.length != 10 -> IllegalArgumentException("Enter valid 10-digit Mobile Number")
+            !cleanEmail.contains("@") || !cleanEmail.contains(".") -> IllegalArgumentException("Enter valid Email ID")
+            cleanDob.isEmpty() -> IllegalArgumentException("Date of Birth is required")
+            cleanLoginId.length < 3 -> IllegalArgumentException("Login ID must be at least 3 characters")
+            cleanPass.length < 4 -> IllegalArgumentException("Password must be at least 4 characters")
+            cleanPass != cleanConfirm -> IllegalArgumentException("Password and Confirm Password do not match")
+            else -> null
+        }
+        if (validationError != null) {
+            onResult(Result.failure(validationError))
+            return
+        }
+
+        viewModelScope.launch(safeCoroutineHandler) {
+            if (!networkMonitor.checkCurrentlyOnline()) {
+                onResult(
+                    Result.failure(
+                        IllegalStateException("Internet connection is required to register Company & Admin on Cloud.")
+                    )
+                )
+                return@launch
+            }
+
+            val req = AdminRegisterRequest(
+                fullName = cleanName,
+                mobileNumber = cleanMobile,
+                emailId = cleanEmail,
+                dateOfBirth = cleanDob,
+                loginId = cleanLoginId,
+                password = cleanPass,
+                companyName = companyName.trim()
+            )
+            val cloudRes = cloudAuthClient.registerCompanyAdmin(req)
+            if (cloudRes.isSuccess) {
+                val regData = cloudRes.getOrThrow()
+                val tokenRes = cloudAuthClient.signInWithCustomToken(regData.customToken)
+                if (tokenRes.isFailure) {
+                    onResult(
+                        Result.failure(
+                            tokenRes.exceptionOrNull() ?: IllegalStateException("Failed to sign in Admin Cloud session.")
+                        )
+                    )
+                    return@launch
+                }
+
+                val regRes = repository.registerCompanyAdmin(
+                    fullName = cleanName,
+                    mobileNumber = cleanMobile,
+                    emailId = cleanEmail,
+                    dateOfBirth = cleanDob,
+                    loginId = cleanLoginId,
+                    rawPassword = cleanPass,
+                    companyName = regData.companyName.ifBlank { companyName },
+                    companyId = regData.companyId
+                )
+                regRes.onSuccess { companyId ->
+                    lastVerifiedCloudCompanyId = companyId
+                    triggerBackgroundSync()
+                    runCatching { formsRepository.syncVaultBackup(appContext) }
+                    refreshBackupStats()
+                    onResult(Result.success("Account registered ($companyId)"))
+                }.onFailure { err ->
+                    onResult(Result.failure(err))
+                }
+                return@launch
+            }
+
+            val cloudErr = cloudRes.exceptionOrNull()
+            if (cloudErr is CloudBackendUnavailableException && cloudAuthClient is FirebaseFunctionsAuthClient) {
+                val fbUserRes = ensureFirebaseCloudSession(activityContext)
+                if (fbUserRes.isFailure) {
+                    onResult(
+                        Result.failure(
+                            fbUserRes.exceptionOrNull()
+                                ?: IllegalStateException("Select a Google account to register your Company in Cloud.")
+                        )
+                    )
+                    return@launch
+                }
+                val pwHash = PasswordSecurity.hashPassword(cleanPass)
+                val pwSealed = PasswordSecurity.sealAdminViewPassword(cleanPass)
+                val directRes = cloudBackupService.registerCompanyAdminDirectly(
+                    req = req,
+                    passwordHash = pwHash,
+                    sealedPassword = pwSealed
+                )
+                val directData = directRes.getOrElse { err ->
+                    onResult(Result.failure(err))
+                    return@launch
+                }
+                val regRes = repository.registerCompanyAdmin(
+                    fullName = cleanName,
+                    mobileNumber = cleanMobile,
+                    emailId = cleanEmail,
+                    dateOfBirth = cleanDob,
+                    loginId = cleanLoginId,
+                    rawPassword = cleanPass,
+                    companyName = directData.companyName.ifBlank { companyName },
+                    companyId = directData.companyId
+                )
+                regRes.onSuccess { companyId ->
+                    lastVerifiedCloudCompanyId = companyId
+                    triggerBackgroundSync()
+                    runCatching { formsRepository.syncVaultBackup(appContext) }
+                    refreshBackupStats()
+                    onResult(Result.success("Account registered ($companyId)"))
+                }.onFailure { err ->
+                    onResult(Result.failure(err))
+                }
+                return@launch
+            }
+
+            onResult(Result.failure(cloudErr ?: IllegalStateException("Admin registration failed")))
+        }
+    }
+
+    /**
+     * Forgot Password flow supporting both Admin Owner Vault and Employee UserFormRecord.
+     * Verifies via Google Sign-In OR registered Email/LoginID + Mobile Number + Date of Birth.
+     */
+    fun resetPasswordWithVerification(
+        activityContext: Context,
+        loginIdOrEmail: String,
+        mobileNumber: String,
+        dateOfBirth: String,
+        newPassword: String,
+        confirmPassword: String,
+        verifyWithGoogle: Boolean = false,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val cleanId = loginIdOrEmail.trim()
+        val cleanMobile = mobileNumber.filter { it.isDigit() }
+        val cleanDob = dateOfBirth.trim()
+        val cleanNew = newPassword.trim()
+        val cleanConfirm = confirmPassword.trim()
+
+        if (cleanNew.length < 4) {
+            onResult(Result.failure(IllegalArgumentException("New password must be at least 4 characters")))
+            return
+        }
+        if (cleanNew != cleanConfirm) {
+            onResult(Result.failure(IllegalArgumentException("Password and Confirm Password do not match")))
+            return
+        }
+        if (!verifyWithGoogle && (cleanId.isEmpty() || cleanMobile.length != 10 || cleanDob.isEmpty())) {
+            onResult(Result.failure(IllegalArgumentException("Enter Login ID/Email, 10-digit Mobile and Date of Birth")))
+            return
+        }
+
+        viewModelScope.launch(safeCoroutineHandler) {
+            var verifiedGoogleEmail = ""
+            if (verifyWithGoogle) {
+                if (!networkMonitor.checkCurrentlyOnline()) {
+                    onResult(Result.failure(IllegalStateException("Internet required to verify via Google")))
+                    return@launch
+                }
+                GoogleAuthHelper.signOutCloud(appContext)
+                val authRes = GoogleAuthHelper.signInWithGoogle(activityContext)
+                if (authRes.isFailure) {
+                    onResult(Result.failure(authRes.exceptionOrNull() ?: IllegalStateException("Google verification failed")))
+                    return@launch
+                }
+                verifiedGoogleEmail = authRes.getOrNull()?.email?.trim()?.lowercase(java.util.Locale.US).orEmpty()
+                val restoreOutcome = runCatching {
+                    cloudBackupService.syncAndRestoreCompanyForSignedInUser(
+                        isLocalAdminSession = false,
+                        actorName = verifiedGoogleEmail.ifBlank { "Recovery" },
+                        signInAdminFromCloudIfMissing = false
+                    ).getOrNull()
+                }.getOrNull()
+                val ownerMetaAfterPull = runCatching { profileStore.getOwnerVaultMetadata() }.getOrNull()
+                val effCompanyId = restoreOutcome?.companyId?.takeIf { it.isNotBlank() }
+                    ?: ownerMetaAfterPull?.companyId.orEmpty()
+                val isCloudOwner = restoreOutcome?.isCompanyOwner == true ||
+                    cloudSyncEngine.isCurrentUserCloudAdmin(effCompanyId)
+                runCatching {
+                    cloudSyncEngine.syncAll(
+                        isAdmin = isCloudOwner,
+                        actorName = verifiedGoogleEmail,
+                        isOnline = true,
+                        adminVaultHash = if (isCloudOwner) ownerMetaAfterPull?.ownerPasswordHash.orEmpty() else "",
+                        companyId = effCompanyId,
+                        onCompanyIdSynced = ::handleSyncedCompanyId
+                    )
+                }
+            }
+
+            // 1. Try matching registered Admin Owner Vault
+            val meta = profileStore.getOwnerVaultMetadata()
+            if (meta.isRegistered) {
+                val idMatchesAdmin = if (verifyWithGoogle) {
+                    (verifiedGoogleEmail.isNotBlank() && meta.ownerEmail.equals(verifiedGoogleEmail, ignoreCase = true)) &&
+                        (cleanId.isBlank() || meta.ownerLoginId.equals(cleanId, true) || meta.ownerEmail.equals(cleanId, true))
+                } else {
+                    (meta.ownerLoginId.equals(cleanId, ignoreCase = true) ||
+                        (meta.ownerEmail.isNotBlank() && meta.ownerEmail.equals(cleanId, ignoreCase = true))) &&
+                        meta.ownerMobile.filter { it.isDigit() } == cleanMobile &&
+                        meta.ownerDob.equals(cleanDob, ignoreCase = true)
+                }
+                if (idMatchesAdmin) {
+                    val resetRes = repository.resetOwnerPassword(cleanNew)
+                    if (resetRes.getOrDefault(false)) {
+                        database.userFormDao().getAllSnapshot()
+                            .firstOrNull {
+                                it.isOwnerAdmin ||
+                                    (meta.ownerLoginId.isNotBlank() && it.loginId.equals(meta.ownerLoginId, true))
+                            }?.let { ownerRow ->
+                                formsRepository.resetUserPassword(ownerRow.id, cleanNew)
+                            }
+                        if (currentFirebaseUser() != null && networkMonitor.checkCurrentlyOnline()) {
+                            val updatedMeta = profileStore.getOwnerVaultMetadata()
+                            runCatching {
+                                cloudBackupService.syncAndRestoreCompanyForSignedInUser(
+                                    isLocalAdminSession = true,
+                                    actorName = updatedMeta.ownerFullName.ifBlank { "Owner" },
+                                    signInAdminFromCloudIfMissing = false
+                                )
+                            }
+                            runCatching {
+                                cloudBackupService.syncCompanyLoginIndex(
+                                    companyId = updatedMeta.companyId,
+                                    meta = updatedMeta,
+                                    explicitOwnerRawPassword = cleanNew
+                                )
+                            }
+                            triggerBackgroundSync()
+                        }
+                        onResult(Result.success("Admin password updated. Login with your new password."))
+                        return@launch
+                    }
+                }
+            }
+
+            // 2. Try matching an Employee UserFormRecord
+            val allUsers = database.userFormDao().getAllSnapshot().map { it.toDomain() }
+            val matchedEmployee = allUsers.firstOrNull { emp ->
+                val empEmail = emp.emailId.trim().lowercase(java.util.Locale.US)
+                val empMobile = emp.mobileNo.filter { it.isDigit() }
+                val idOk = if (verifyWithGoogle) {
+                    verifiedGoogleEmail.isNotBlank() && empEmail == verifiedGoogleEmail &&
+                        (cleanId.isBlank() || emp.loginId.equals(cleanId, true) || empEmail == cleanId.lowercase(java.util.Locale.US))
+                } else {
+                    (emp.loginId.equals(cleanId, true) ||
+                        (empEmail.isNotBlank() && empEmail == cleanId.lowercase(java.util.Locale.US)) ||
+                        emp.empCode.equals(cleanId, true)) &&
+                        empMobile == cleanMobile &&
+                        (emp.dateOfBirth.isBlank() || emp.dateOfBirth.equals(cleanDob, ignoreCase = true))
+                }
+                idOk
+            }
+
+            if (matchedEmployee != null) {
+                val empReset = formsRepository.resetUserPassword(matchedEmployee.id, cleanNew)
+                empReset.onSuccess {
+                    runCatching { formsRepository.syncVaultBackup(appContext) }
+                    if (currentFirebaseUser() != null && networkMonitor.checkCurrentlyOnline()) {
+                        val updatedMeta = runCatching { profileStore.getOwnerVaultMetadata() }.getOrNull()
+                        val compId = updatedMeta?.companyId.orEmpty()
+                        if (updatedMeta != null && cloudSyncEngine.isCurrentUserCloudAdmin(compId)) {
+                            runCatching {
+                                cloudBackupService.syncCompanyLoginIndex(
+                                    companyId = compId,
+                                    meta = updatedMeta,
+                                    explicitUserRawPasswords = mapOf(matchedEmployee.id to cleanNew)
+                                )
+                            }
+                        }
+                        triggerBackgroundSync()
+                    }
+                    onResult(Result.success("Password updated for ${matchedEmployee.fullName}."))
+                }.onFailure { err ->
+                    onResult(Result.failure(err))
+                }
+                return@launch
+            }
+
+            onResult(
+                Result.failure(
+                    IllegalArgumentException("Verification failed. Details do not match any registered account.")
+                )
+            )
+        }
+    }
+
+    /**
+     * Triggers Android's saved-email Google account picker directly.
+     * Restores Admin or Employee session + company branding for the verified Gmail ID.
      */
     fun signInWithPhoneEmail(
         activityContext: Context,
         onResult: (Result<GoogleSignInOutcome>) -> Unit
     ) {
         viewModelScope.launch {
-            // Clear any cached credential state so all Gmail IDs on the phone are listed directly
             GoogleAuthHelper.signOutCloud(appContext)
             val authRes = GoogleAuthHelper.signInWithGoogle(activityContext)
             if (authRes.isFailure) {
@@ -1618,22 +2847,34 @@ class AppUserViewModel(
             val user = authRes.getOrNull()!!
             val email = user.email.orEmpty().trim()
             val displayName = user.displayName.orEmpty().trim()
-            val isCloudAdmin = cloudSyncEngine.isCurrentUserCloudAdmin()
             val online = networkMonitor.checkCurrentlyOnline()
+            var restoreOutcome: CloudConfigAndBackupService.CompanyRestoreOutcome? = null
 
             if (online) {
-                runCatching {
-                    cloudBackupService.syncBrandingAndOwnerVault(
-                        isCloudAdmin = isCloudAdmin,
+                restoreOutcome = runCatching {
+                    cloudBackupService.syncAndRestoreCompanyForSignedInUser(
+                        isLocalAdminSession = false,
                         actorName = displayName.ifBlank { email }.ifBlank { "User" },
-                        signInAdminFromCloudIfMissing = isCloudAdmin
-                    )
-                }
+                        signInAdminFromCloudIfMissing = true
+                    ).getOrNull()
+                }.getOrNull()
+            }
+
+            val metaAfterRestore = profileStore.getOwnerVaultMetadata()
+            val companyId = restoreOutcome?.companyId?.takeIf { it.isNotBlank() }
+                ?: metaAfterRestore.companyId
+            val isCloudAdmin = restoreOutcome?.isCompanyOwner == true ||
+                cloudSyncEngine.isCurrentUserCloudAdmin(companyId)
+
+            if (online) {
                 runCatching {
                     cloudSyncEngine.syncAll(
                         isAdmin = isCloudAdmin,
                         actorName = displayName.ifBlank { email }.ifBlank { "User" },
-                        isOnline = true
+                        isOnline = true,
+                        adminVaultHash = if (isCloudAdmin) metaAfterRestore.ownerPasswordHash else "",
+                        companyId = companyId,
+                        onCompanyIdSynced = ::handleSyncedCompanyId
                     )
                 }
                 runCatching { formsRepository.syncVaultBackup(appContext) }
@@ -1643,11 +2884,10 @@ class AppUserViewModel(
                 }
             }
 
-            if (isCloudAdmin) {
-                val meta = profileStore.getOwnerVaultMetadata()
-                val resolvedName = meta.ownerFullName.takeIf { it.isNotBlank() }
-                    ?: displayName.ifBlank { "Pravin Kumar Waghmare" }
-                val resolvedRole = meta.ownerRole.ifBlank { DesignationCatalog.OWNER }
+            if (isCloudAdmin && metaAfterRestore.isRegistered) {
+                val resolvedName = metaAfterRestore.ownerFullName.takeIf { it.isNotBlank() }
+                    ?: displayName.ifBlank { email.substringBefore('@') }
+                val resolvedRole = metaAfterRestore.ownerRole.ifBlank { DesignationCatalog.OWNER }
                 val switchRes = repository.switchToAdmin(resolvedName, resolvedRole)
                 switchRes.onSuccess {
                     onResult(Result.success(GoogleSignInOutcome.LoggedIn("Signed in as $resolvedName")))
@@ -1675,8 +2915,6 @@ class AppUserViewModel(
                 return@launch
             }
 
-            // Do NOT silently create standalone company profiles on employee phones.
-            // Every employee must belong to the company profile configured by Admin.
             GoogleAuthHelper.signOutCloud(appContext)
             onResult(
                 Result.failure(
@@ -1684,7 +2922,7 @@ class AppUserViewModel(
                         if (!online) {
                             "Internet connection required to verify your company profile for '$email'."
                         } else {
-                            "No company profile found for '$email'. Ask Admin to add this Gmail ID in User Form and tap Sync Now once."
+                            "No registered company or employee profile found for '$email'. Complete New Registration or ask Admin to add your email."
                         }
                     )
                 )
@@ -1869,7 +3107,13 @@ class AppUserViewModel(
                 targetSheetDao = database.targetSheetDao(),
                 travelingSheetDao = database.travelingSheetDao(),
                 priceListDao = database.priceListDao(),
-                outstandingDao = database.outstandingDao()
+                outstandingDao = database.outstandingDao(),
+                collectionReceiptDao = database.collectionReceiptDao(),
+                dailyPunchLogDao = database.dailyPunchLogDao(),
+                approvalHistoryDao = database.approvalHistoryDao(),
+                independentLocationPinDao = database.independentLocationPinDao(),
+                expenseEntryDao = database.expenseEntryDao(),
+                orderDao = database.orderDao()
             )
             refreshBackupStats()
             onResult(res)
@@ -1895,7 +3139,13 @@ class AppUserViewModel(
                 targetSheetDao = database.targetSheetDao(),
                 travelingSheetDao = database.travelingSheetDao(),
                 priceListDao = database.priceListDao(),
-                outstandingDao = database.outstandingDao()
+                outstandingDao = database.outstandingDao(),
+                collectionReceiptDao = database.collectionReceiptDao(),
+                dailyPunchLogDao = database.dailyPunchLogDao(),
+                approvalHistoryDao = database.approvalHistoryDao(),
+                independentLocationPinDao = database.independentLocationPinDao(),
+                expenseEntryDao = database.expenseEntryDao(),
+                orderDao = database.orderDao()
             )
             res.onSuccess {
                 runCatching { formsRepository.syncVaultBackup(appContext) }
@@ -1915,7 +3165,13 @@ class AppUserViewModel(
                 targetSheetDao = database.targetSheetDao(),
                 travelingSheetDao = database.travelingSheetDao(),
                 priceListDao = database.priceListDao(),
-                outstandingDao = database.outstandingDao()
+                outstandingDao = database.outstandingDao(),
+                collectionReceiptDao = database.collectionReceiptDao(),
+                dailyPunchLogDao = database.dailyPunchLogDao(),
+                approvalHistoryDao = database.approvalHistoryDao(),
+                independentLocationPinDao = database.independentLocationPinDao(),
+                expenseEntryDao = database.expenseEntryDao(),
+                orderDao = database.orderDao()
             )
             _restoreTestReportState.value = report
             refreshBackupStats()
@@ -1923,9 +3179,153 @@ class AppUserViewModel(
         }
     }
 
+    fun getDecryptedOwnerPassword(onLoaded: (String) -> Unit) {
+        viewModelScope.launch {
+            val decrypted = withContext(Dispatchers.IO) {
+                repository.getDecryptedOwnerPassword()
+            }
+            onLoaded(decrypted)
+        }
+    }
+
+    fun updateAdminPersonalProfile(
+        fullName: String,
+        mobileNumber: String,
+        emailId: String,
+        dateOfBirth: String,
+        loginId: String,
+        newPassword: String = "",
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val actor = profileState.value
+        if (!actor.isAdmin) {
+            onResult(Result.failure(SecurityException("Only Admin can update Admin personal details")))
+            return
+        }
+        viewModelScope.launch(safeCoroutineHandler) {
+            val prevMeta = profileStore.getOwnerVaultMetadata()
+            val res = repository.updateAdminPersonalProfile(
+                fullName = fullName,
+                mobileNumber = mobileNumber,
+                emailId = emailId,
+                dateOfBirth = dateOfBirth,
+                loginId = loginId,
+                newRawPassword = newPassword
+            )
+            res.onSuccess {
+                // Keep any matching Owner UserFormRecord in sync too
+                val existingOwnerForm = database.userFormDao().getAllSnapshot()
+                    .firstOrNull {
+                        it.isOwnerAdmin ||
+                            (prevMeta.ownerLoginId.isNotBlank() && it.loginId.equals(prevMeta.ownerLoginId, ignoreCase = true))
+                    }
+                if (existingOwnerForm != null) {
+                    val domainRecord = existingOwnerForm.toDomain().copy(
+                        fullName = fullName.trim(),
+                        mobileNo = mobileNumber.filter { it.isDigit() }.take(10),
+                        emailId = emailId.trim().lowercase(java.util.Locale.US),
+                        dateOfBirth = dateOfBirth.trim(),
+                        loginId = loginId.trim(),
+                        password = newPassword.trim()
+                    )
+                    formsRepository.saveUserForm(domainRecord, actorName = fullName.trim(), ownerUid = currentOwnerUid())
+                }
+                if (currentFirebaseUser() != null && networkMonitor.checkCurrentlyOnline()) {
+                    val updatedMeta = profileStore.getOwnerVaultMetadata()
+                    runCatching {
+                        cloudBackupService.syncAndRestoreCompanyForSignedInUser(
+                            isLocalAdminSession = true,
+                            actorName = fullName.trim().ifBlank { "Owner" },
+                            signInAdminFromCloudIfMissing = false
+                        )
+                    }
+                    runCatching {
+                        cloudBackupService.syncCompanyLoginIndex(
+                            companyId = updatedMeta.companyId,
+                            meta = updatedMeta,
+                            explicitOwnerRawPassword = newPassword.trim()
+                        )
+                    }
+                    triggerBackgroundSync()
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun updateCompanyProfile(
+        info: CompanyProfileInfo,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val actor = profileState.value
+        if (!actor.isAdmin) {
+            onResult(Result.failure(SecurityException("Only Admin can update Company information")))
+            return
+        }
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = repository.updateCompanyProfile(info)
+            if (res.isSuccess && currentFirebaseUser() != null && networkMonitor.checkCurrentlyOnline()) {
+                runCatching {
+                    cloudBackupService.syncAndRestoreCompanyForSignedInUser(
+                        isLocalAdminSession = true,
+                        actorName = actor.fullName.ifBlank { "Owner" },
+                        signInAdminFromCloudIfMissing = false
+                    )
+                }
+            }
+            onResult(res)
+        }
+    }
+
     fun logout(onResult: (Result<Unit>) -> Unit = {}) {
         viewModelScope.launch {
             onResult(repository.logout())
+        }
+    }
+
+    /**
+     * Permanently deletes the Admin's company account, all employees, forms, sheets,
+     * encrypted backups, photos, preferences, and Cloud Firestore company data after verifying password.
+     */
+    fun deleteAccountPermanently(
+        currentPassword: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val actor = profileState.value
+        if (!actor.isAdmin) {
+            onResult(Result.failure(SecurityException("Only Admin can delete company account")))
+            return
+        }
+        viewModelScope.launch(safeCoroutineHandler) {
+            val verified = withContext(Dispatchers.IO) {
+                repository.verifyCurrentOwnerPassword(currentPassword)
+            }
+            if (!verified) {
+                onResult(Result.failure(IllegalArgumentException("Incorrect current password. Verification failed.")))
+                return@launch
+            }
+
+            val meta = withContext(Dispatchers.IO) { profileStore.getOwnerVaultMetadata() }
+            val companyIdToDelete = meta.companyId
+
+            withContext(Dispatchers.IO + NonCancellable) {
+                realtimeHandle?.stop()
+                realtimeHandle = null
+                syncJob?.cancel()
+                pendingResyncRequested = false
+
+                if (currentFirebaseUser() != null && networkMonitor.checkCurrentlyOnline()) {
+                    runCatching { cloudBackupService.deleteCompanyCloudData(companyIdToDelete) }
+                }
+                runCatching { GoogleAuthHelper.signOutCloud(appContext) }
+                runCatching { formsRepository.purgeAllLocalData(appContext, database) }
+                runCatching { repository.wipeAllRegistrationAndPrefs() }
+                _cloudSnapshotsState.value = emptyList()
+                _backupStatsState.value = BackupCompressionStats()
+                _restoreTestReportState.value = null
+                syncMetaFlow.value = SyncMetaState()
+            }
+            onResult(Result.success(Unit))
         }
     }
 
@@ -1938,11 +3338,11 @@ class AppUserViewModel(
         viewModelScope.launch {
             val res = repository.updateCompanyLogoPath(path, System.currentTimeMillis())
             if (res.isSuccess && currentFirebaseUser() != null && networkMonitor.checkCurrentlyOnline()) {
-                val isCloudAdmin = cloudSyncEngine.isCurrentUserCloudAdmin()
+                val isCloudAdmin = cloudSyncEngine.isCurrentUserCloudAdmin(profile.companyId)
                 if (isCloudAdmin) {
                     runCatching {
-                        cloudBackupService.syncBrandingAndOwnerVault(
-                            isCloudAdmin = true,
+                        cloudBackupService.syncAndRestoreCompanyForSignedInUser(
+                            isLocalAdminSession = true,
                             actorName = profile.fullName.ifBlank { "Owner" },
                             signInAdminFromCloudIfMissing = false
                         )
@@ -1950,6 +3350,505 @@ class AppUserViewModel(
                 }
             }
             onResult(res)
+        }
+    }
+
+    // --- Operational Modules: Collections, Daily KM Punch & Approvals, Location Mapping, Hidden Live Map ---
+
+    fun saveCollectionReceipt(
+        receipt: CollectionReceiptRecord,
+        onResult: (Result<CollectionReceiptRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        val ownerUid = currentOwnerUid()
+        viewModelScope.launch(safeCoroutineHandler) {
+            val enriched = receipt.copy(
+                companyId = receipt.companyId.ifBlank { actor.companyId },
+                userId = receipt.userId.ifBlank { actor.loggedInUserId },
+                collectedByName = receipt.collectedByName.ifBlank { actor.fullName }
+            )
+            val res = formsRepository.saveCollectionReceiptAndReconcile(
+                receipt = enriched,
+                actorName = actor.fullName,
+                ownerUid = ownerUid
+            )
+            res.onSuccess { saved ->
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+                dispatchUpdateNotifications(
+                    actor = actor,
+                    moduleName = "Collections",
+                    adminTitle = "Payment Collected: ₹${saved.collectedAmount.toLong()}",
+                    adminMessage = "${actor.fullName} collected ₹${saved.collectedAmount.toLong()} from ${saved.dealerName} (${saved.paymentMode}).",
+                    userTitle = "Collection Saved",
+                    userMessage = "Receipt recorded for ${saved.dealerName}. Remaining Due: ₹${saved.remainingOutstanding.toLong()}",
+                    targetUserId = saved.userId,
+                    targetOfficerName = saved.collectedByName
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun deleteCollectionReceipt(id: String, onResult: (Result<Unit>) -> Unit = {}) {
+        val actor = profileState.value
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.deleteCollectionReceipt(id, actor.fullName.ifBlank { "Owner" })
+            res.onSuccess {
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+            }
+            onResult(res)
+        }
+    }
+
+    fun punchInOpeningKm(
+        openingKm: Int,
+        openingPhotoPath: String,
+        routePlaces: String,
+        lat: Double,
+        lng: Double,
+        onResult: (Result<DailyPunchLogRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        val ownerUid = currentOwnerUid()
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.punchInOpeningKm(
+                userId = actor.loggedInUserId.ifBlank { "owner_${actor.companyId}" },
+                officerName = actor.fullName.ifBlank { "Officer" },
+                designation = actor.role.ifBlank { "Officer" },
+                openingKm = openingKm,
+                openingPhotoPath = openingPhotoPath,
+                routePlaces = routePlaces,
+                lat = lat,
+                lng = lng,
+                ownerUid = ownerUid
+            )
+            res.onSuccess { log ->
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+                if (lat != 0.0 || lng != 0.0) {
+                    formsRepository.upsertUserLiveLocation(
+                        UserLiveLocationRecord(
+                            userId = log.userId,
+                            fullName = log.officerName,
+                            designation = log.designation,
+                            latitude = lat,
+                            longitude = lng,
+                            addressHint = routePlaces,
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun punchOutClosingKm(
+        closingKm: Int,
+        closingPhotoPath: String,
+        routePlaces: String,
+        travelExpenseAmount: Double,
+        otherExpenseAmount: Double,
+        billPhotoPath: String,
+        lat: Double,
+        lng: Double,
+        openingKmFallback: Int = 0,
+        workDateKeyOverride: String = "",
+        expenseType: String = ExpenseCategory.FUEL,
+        onResult: (Result<DailyPunchLogRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        val ownerUid = currentOwnerUid()
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.punchOutClosingKm(
+                userId = actor.loggedInUserId.ifBlank { "owner_${actor.companyId}" },
+                officerName = actor.fullName.ifBlank { "Officer" },
+                designation = actor.role.ifBlank { "Officer" },
+                closingKm = closingKm,
+                closingPhotoPath = closingPhotoPath,
+                routePlaces = routePlaces,
+                travelExpenseAmount = travelExpenseAmount,
+                otherExpenseAmount = otherExpenseAmount,
+                billPhotoPath = billPhotoPath,
+                lat = lat,
+                lng = lng,
+                ownerUid = ownerUid,
+                openingKmFallback = openingKmFallback,
+                workDateKeyOverride = workDateKeyOverride,
+                expenseType = expenseType,
+                companyId = actor.companyId
+            )
+            res.onSuccess { log ->
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+                dispatchUpdateNotifications(
+                    actor = actor,
+                    moduleName = "Daily KM & Approval",
+                    adminTitle = "Daily KM Submitted (${log.totalKm} KM)",
+                    adminMessage = "${log.officerName} submitted Closing KM (${log.openingKm} -> ${log.closingKm}, Total ${log.totalKm} KM) for approval.",
+                    userTitle = "Daily KM Pending Approval",
+                    userMessage = "Submitted ${log.totalKm} KM for ${log.dateLabel}.",
+                    targetUserId = log.userId,
+                    targetOfficerName = log.officerName
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun requestMissedPunchUnlock(
+        logId: String,
+        reason: String,
+        onResult: (Result<DailyPunchLogRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.requestMissedPunchUnlock(
+                logId = logId,
+                userId = actor.loggedInUserId.ifBlank { "owner_${actor.companyId}" },
+                officerName = actor.fullName.ifBlank { "Officer" },
+                designation = actor.role.ifBlank { "Officer" },
+                reason = reason
+            )
+            res.onSuccess { updated ->
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+                dispatchUpdateNotifications(
+                    actor = actor,
+                    moduleName = "Missed Punch Unlock",
+                    adminTitle = "Unlock Request: ${updated.officerName}",
+                    adminMessage = "${updated.officerName} missed the 12:00 PM deadline for ${updated.dateLabel} and requested unlock: ${updated.reviewRemark}",
+                    userTitle = "Unlock Request Sent",
+                    userMessage = "Requested ASM/Owner unlock for ${updated.dateLabel}.",
+                    targetUserId = updated.userId,
+                    targetOfficerName = updated.officerName
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun reviewDailyPunchLog(
+        logId: String,
+        action: String,
+        remark: String = "",
+        onResult: (Result<DailyPunchLogRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        if (!RoleAccessGuard.canReviewPunchAndExpense(actor)) {
+            onResult(Result.failure(SecurityException("Only Admin or ASM can approve, reject, or unlock logs.")))
+            return
+        }
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.reviewDailyPunchLog(
+                logId = logId,
+                action = action,
+                actorUserId = actor.loggedInUserId.ifBlank { "admin" },
+                actorName = actor.fullName.ifBlank { "Reviewer" },
+                actorRole = actor.role.ifBlank { if (actor.isAdmin) "Owner" else "ASM" },
+                remark = remark,
+                actorProfile = actor
+            )
+            res.onSuccess { updated ->
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+                dispatchUpdateNotifications(
+                    actor = actor,
+                    moduleName = "Daily KM Approval",
+                    adminTitle = "Daily KM ${updated.status}: ${updated.officerName}",
+                    adminMessage = "${actor.fullName} marked ${updated.officerName} (${updated.dateLabel}) as ${updated.status}.",
+                    userTitle = "Daily KM ${updated.status}",
+                    userMessage = "${actor.fullName} (${actor.role}) marked your ${updated.dateLabel} KM log as ${updated.status}" +
+                        if (updated.reviewRemark.isNotBlank()) ": ${updated.reviewRemark}" else ".",
+                    targetUserId = updated.userId,
+                    targetOfficerName = updated.officerName
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun reviewExpenseEntry(
+        expenseId: String,
+        action: String,
+        remark: String = "",
+        onResult: (Result<ExpenseEntryRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        if (!RoleAccessGuard.canReviewPunchAndExpense(actor)) {
+            onResult(Result.failure(SecurityException("Only Admin or ASM can approve or reject expenses.")))
+            return
+        }
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.reviewExpenseEntry(
+                expenseId = expenseId,
+                action = action,
+                actorProfile = actor,
+                remark = remark
+            )
+            res.onSuccess { updated ->
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+                dispatchUpdateNotifications(
+                    actor = actor,
+                    moduleName = "Expense Approval",
+                    adminTitle = "Expense ${updated.status}: ${updated.officerName}",
+                    adminMessage = "${actor.fullName} marked ${updated.officerName}'s ${updated.expenseCategory} claim (₹${updated.totalAmount.toInt()}) as ${updated.status}.",
+                    userTitle = "Expense ${updated.status}",
+                    userMessage = "${updated.expenseCategory} ₹${updated.totalAmount.toInt()} (${updated.dateLabel}) was marked ${updated.status}.",
+                    targetUserId = updated.userId,
+                    targetOfficerName = updated.officerName
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun updateExpensePaymentStatus(
+        expenseIds: List<String>,
+        markPaid: Boolean,
+        onResult: (Result<Int>) -> Unit
+    ) {
+        val actor = profileState.value
+        if (!RoleAccessGuard.canReviewPunchAndExpense(actor)) {
+            onResult(Result.failure(SecurityException("Only Admin or ASM can update expense payment status.")))
+            return
+        }
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.updateExpensePaymentStatus(
+                expenseIds = expenseIds,
+                markPaid = markPaid,
+                actorProfile = actor
+            )
+            res.onSuccess { count ->
+                if (count > 0) {
+                    formsRepository.syncVaultBackup(appContext)
+                    triggerBackgroundSync()
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun submitOrder(
+        dealerId: String = "",
+        dealerName: String,
+        dealerMobile: String = "",
+        dealerVillage: String = "",
+        items: List<OrderLineItem>,
+        orderNotes: String = "",
+        onResult: (Result<OrderRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        val ownerUid = currentOwnerUid()
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.createAndSubmitOrder(
+                actorProfile = actor,
+                companyId = actor.companyId,
+                ownerUid = ownerUid,
+                dealerId = dealerId,
+                dealerName = dealerName,
+                dealerMobile = dealerMobile,
+                dealerVillage = dealerVillage,
+                items = items,
+                orderNotes = orderNotes
+            )
+            res.onSuccess { saved ->
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+                dispatchUpdateNotifications(
+                    actor = actor,
+                    moduleName = "Orders",
+                    adminTitle = "New Order ${saved.orderNo}: ${saved.dealerName}",
+                    adminMessage = "${saved.officerName} submitted ${saved.orderNo} (₹${saved.totalAmount.toLong()}) for ASM/Owner approval.",
+                    userTitle = "Order Submitted",
+                    userMessage = "${saved.orderNo} for ${saved.dealerName} sent for approval.",
+                    targetUserId = saved.userId,
+                    targetOfficerName = saved.officerName
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun updateOrder(
+        orderId: String,
+        dealerId: String = "",
+        dealerName: String,
+        dealerMobile: String = "",
+        dealerVillage: String = "",
+        items: List<OrderLineItem>,
+        orderNotes: String = "",
+        onResult: (Result<OrderRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.updateOrder(
+                orderId = orderId,
+                actorProfile = actor,
+                dealerId = dealerId,
+                dealerName = dealerName,
+                dealerMobile = dealerMobile,
+                dealerVillage = dealerVillage,
+                items = items,
+                orderNotes = orderNotes
+            )
+            res.onSuccess { updated ->
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+                dispatchUpdateNotifications(
+                    actor = actor,
+                    moduleName = "Orders",
+                    adminTitle = "Order Updated: ${updated.orderNo}",
+                    adminMessage = "${actor.fullName} edited ${updated.orderNo} (${updated.dealerName}, ₹${updated.totalAmount.toLong()}).",
+                    userTitle = "Order Updated: ${updated.orderNo}",
+                    userMessage = "${updated.orderNo} for ${updated.dealerName} was updated.",
+                    targetUserId = updated.userId,
+                    targetOfficerName = updated.officerName
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun advanceOrderStage(
+        orderId: String,
+        nextStatus: String,
+        packingBoxes: Int = 0,
+        packingWeightKg: Double = 0.0,
+        packingNotes: String = "",
+        lrDocketNo: String = "",
+        transporterName: String = "",
+        vehicleNo: String = "",
+        dispatchNotes: String = "",
+        deliveredToName: String = "",
+        deliveryNotes: String = "",
+        remark: String = "",
+        onResult: (Result<OrderRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.advanceOrderStage(
+                orderId = orderId,
+                nextStatus = nextStatus,
+                actorProfile = actor,
+                packingBoxes = packingBoxes,
+                packingWeightKg = packingWeightKg,
+                packingNotes = packingNotes,
+                lrDocketNo = lrDocketNo,
+                transporterName = transporterName,
+                vehicleNo = vehicleNo,
+                dispatchNotes = dispatchNotes,
+                deliveredToName = deliveredToName,
+                deliveryNotes = deliveryNotes,
+                remark = remark
+            )
+            res.onSuccess { updated ->
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+                dispatchUpdateNotifications(
+                    actor = actor,
+                    moduleName = "Orders",
+                    adminTitle = "${updated.orderNo} -> ${updated.status}",
+                    adminMessage = "${actor.fullName} updated ${updated.orderNo} (${updated.dealerName}) to ${updated.status}.",
+                    userTitle = "Order ${updated.orderNo}: ${updated.status}",
+                    userMessage = "Your order ${updated.orderNo} for ${updated.dealerName} is now ${updated.status}.",
+                    targetUserId = updated.userId,
+                    targetOfficerName = updated.officerName
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun deleteOrder(orderId: String, onResult: (Result<Unit>) -> Unit = {}) {
+        val actor = profileState.value
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.deleteOrder(orderId, actor)
+            res.onSuccess {
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+            }
+            onResult(res)
+        }
+    }
+
+    fun saveIndependentLocationPin(
+        pin: IndependentLocationPinRecord,
+        onResult: (Result<IndependentLocationPinRecord>) -> Unit
+    ) {
+        val actor = profileState.value
+        val ownerUid = currentOwnerUid()
+        viewModelScope.launch(safeCoroutineHandler) {
+            val enriched = pin.copy(
+                userId = pin.userId.ifBlank { actor.loggedInUserId.ifBlank { "owner_${actor.companyId}" } },
+                capturedByName = pin.capturedByName.ifBlank { actor.fullName },
+                capturedByDesignation = pin.capturedByDesignation.ifBlank { actor.role }
+            )
+            val res = formsRepository.saveIndependentLocationPin(
+                pin = enriched,
+                actorName = actor.fullName,
+                ownerUid = ownerUid
+            )
+            res.onSuccess {
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+            }
+            onResult(res)
+        }
+    }
+
+    fun deleteIndependentLocationPin(id: String, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch(safeCoroutineHandler) {
+            val res = formsRepository.deleteIndependentLocationPin(id)
+            res.onSuccess {
+                formsRepository.syncVaultBackup(appContext)
+                triggerBackgroundSync()
+            }
+            onResult(res)
+        }
+    }
+
+    fun captureAndBroadcastLiveLocation(onDone: (Result<com.example.util.CapturedGpsLocation>) -> Unit = {}) {
+        val actor = profileState.value
+        if (!actor.isAuthenticated) return
+        viewModelScope.launch(safeCoroutineHandler) {
+            val locRes = LocationCaptureHelper.captureCurrentLocation(appContext)
+            locRes.onSuccess { captured ->
+                val userKey = actor.loggedInUserId.ifBlank {
+                    "owner_${actor.companyId.ifBlank { "default" }}"
+                }
+                formsRepository.upsertUserLiveLocation(
+                    UserLiveLocationRecord(
+                        userId = userKey,
+                        fullName = actor.fullName.ifBlank { "User" },
+                        designation = actor.role.ifBlank { if (actor.isAdmin) "Owner" else "Officer" },
+                        latitude = captured.latitude,
+                        longitude = captured.longitude,
+                        accuracyMeters = captured.accuracyMeters,
+                        addressHint = captured.addressHint,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                triggerBackgroundSync()
+            }
+            onDone(locRes)
+        }
+    }
+
+    fun verifyOwnerLocationPassword(rawPassword: String, onVerified: (Boolean) -> Unit) {
+        val profile = profileState.value
+        if (!OperationsAccessHelper.isHiddenLocationOwner(profile)) {
+            onVerified(false)
+            return
+        }
+        viewModelScope.launch(safeCoroutineHandler) {
+            val ok = withContext(Dispatchers.IO) {
+                repository.verifyCurrentOwnerPassword(rawPassword)
+            }
+            onVerified(ok)
         }
     }
 

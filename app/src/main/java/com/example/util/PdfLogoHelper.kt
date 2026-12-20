@@ -21,9 +21,13 @@ object PdfLogoHelper {
         boxWidth: Float,
         boxHeight: Float
     ) {
-        val customBitmap = PhotoStorageHelper.decodeScaledBitmap(logoPath, 320)
+        val customBitmap = PhotoStorageHelper.decodeScaledBitmap(logoPath, 1024)
         val bitmap = customBitmap ?: runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.company_logo_official)
+            BitmapFactory.decodeResource(
+                context.resources,
+                R.drawable.company_logo_official,
+                BitmapFactory.Options().apply { inScaled = false }
+            )
         }.getOrNull()
         if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
             val scale = minOf(boxWidth / bitmap.width.toFloat(), boxHeight / bitmap.height.toFloat())

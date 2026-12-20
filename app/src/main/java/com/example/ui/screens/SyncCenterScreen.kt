@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -86,6 +87,7 @@ import com.example.data.SyncOverviewState
 import com.example.data.SyncStatusCatalog
 import com.example.data.SyncSummaryItem
 import com.example.data.UserProfile
+import com.example.ui.components.rememberUniversalFilePicker
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.BrandLeafGreen
 import com.example.ui.theme.BrandSproutOrange
@@ -125,6 +127,8 @@ fun SyncCenterScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val openConflicts = remember(conflicts) { conflicts.filter { it.status == "OPEN" } }
 
+    BackHandler(onBack = onBack)
+
     var isBackupBusy by remember { mutableStateOf(false) }
     var pendingRestoreSnapshot by remember { mutableStateOf<CloudBackupSnapshotSummary?>(null) }
     var pendingFileUri by remember { mutableStateOf<Uri?>(null) }
@@ -141,14 +145,14 @@ fun SyncCenterScreen(
         }
     }
 
-    val importBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+    val importBackupPicker = rememberUniversalFilePicker(
+        title = "Import Encrypted Backup",
+        subtitle = "Pick a .bwbackup or backup file from WhatsApp, Downloads, Drive, or File Manager.",
+        enableCamera = false
     ) { uri ->
-        if (uri != null) {
-            pendingFileUri = uri
-            passphraseInput = ""
-            passphraseMode = PassphraseDialogMode.IMPORT
-        }
+        pendingFileUri = uri
+        passphraseInput = ""
+        passphraseMode = PassphraseDialogMode.IMPORT
     }
 
     if (pendingRestoreSnapshot != null) {
@@ -292,13 +296,15 @@ fun SyncCenterScreen(
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surface
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
             ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                            .height(58.dp)
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -319,8 +325,7 @@ fun SyncCenterScreen(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = if (userProfile.isAdmin) "Admin Cloud Control, Backups & Conflict Review"
-                                else "Your Offline Queue & Cloud Sync",
+                                text = "Real-Time Scan, Backups & Sync Status",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -386,110 +391,96 @@ fun SyncCenterScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = PriceListSky.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = userProfile.companyId,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = PriceListSky,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                            if (!syncOverview.isCloudLinked) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
                                 Text(
-                                    text = "Connect a Google account to enable secure multi-device cloud backup & sync.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Button(
-                                    onClick = {
-                                        val act = context.findHostActivity() ?: context
-                                        onSignInGoogle(act) { res ->
-                                            res.onSuccess { email ->
-                                                scope.launch { snackbarHostState.showSnackbar("Cloud sync connected: $email") }
-                                            }.onFailure { err ->
-                                                scope.launch { snackbarHostState.showSnackbar(err.localizedMessage ?: "Sign-in failed") }
-                                            }
-                                        }
+                                    text = if (syncOverview.isRealtimeActive) {
+                                        "Real-Time Scan Active • Company ${userProfile.companyId.ifBlank { "BW" }}"
+                                    } else {
+                                        "Auto-Backup Active • Company ${userProfile.companyId.ifBlank { "BW" }}"
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("sync_connect_google_button")
-                                ) {
-                                    Icon(Icons.Outlined.CloudSync, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (syncOverview.realtimeStatusLabel.isNotBlank()) {
                                     Text(
-                                        text = stringResource(R.string.sync_link_google),
-                                        fontWeight = FontWeight.Bold
+                                        text = syncOverview.realtimeStatusLabel,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (syncOverview.isRealtimeActive) BrandLeafGreen else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Cloud Linked: ${syncOverview.cloudEmail.ifBlank { "Google Account" }}",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        if (syncOverview.lastSyncedAtMillis > 0L) {
-                                            Text(
-                                                text = "Last sync: ${formatTimestamp(syncOverview.lastSyncedAtMillis)}",
-                                                fontSize = 11.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    TextButton(onClick = onUnlinkGoogle) {
-                                        Text("Unlink", color = BrandCrimson, fontWeight = FontWeight.Bold)
-                                    }
+                                if (syncOverview.lastSyncedAtMillis > 0L) {
+                                    Text(
+                                        text = "Last sync: ${formatTimestamp(syncOverview.lastSyncedAtMillis)}",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
+                            }
 
-                                val hasIssues = syncOverview.failedCount > 0 || syncOverview.pendingCount > 0
-                                Button(
-                                    onClick = {
-                                        onSyncNow { res ->
-                                            res.onSuccess { r ->
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar(
-                                                        "Synced: ↑${r.pushedCount} uploaded, ↓${r.pulledCount} downloaded" +
-                                                            if (r.failedCount > 0) ", ${r.failedCount} failed" else ""
-                                                    )
-                                                }
-                                            }.onFailure { err ->
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar(err.localizedMessage ?: "Sync error")
-                                                }
+                            val hasIssues = syncOverview.failedCount > 0 || syncOverview.pendingCount > 0
+                            Button(
+                                onClick = {
+                                    onSyncNow { res ->
+                                        res.onSuccess { r ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    "Synced: ↑${r.pushedCount} uploaded, ↓${r.pulledCount} downloaded" +
+                                                        if (r.failedCount > 0) ", ${r.failedCount} failed" else ""
+                                                )
+                                            }
+                                        }.onFailure { err ->
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(err.localizedMessage ?: "Sync error")
                                             }
                                         }
-                                    },
-                                    enabled = !syncOverview.isSyncing && syncOverview.isOnline,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (syncOverview.failedCount > 0) BrandCrimson else PriceListSky
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("sync_now_retry_button")
-                                ) {
-                                    if (syncOverview.isSyncing) {
-                                        CircularProgressIndicator(
-                                            color = Color.White,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Syncing…", fontWeight = FontWeight.Bold)
-                                    } else {
-                                        Icon(Icons.Outlined.Refresh, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = if (hasIssues) stringResource(R.string.sync_retry_button)
-                                            else stringResource(R.string.sync_now_button),
-                                            fontWeight = FontWeight.Bold
-                                        )
                                     }
+                                },
+                                enabled = !syncOverview.isSyncing && syncOverview.isOnline,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (syncOverview.failedCount > 0) BrandCrimson else PriceListSky
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("sync_now_retry_button")
+                            ) {
+                                if (syncOverview.isSyncing) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Syncing…", fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(Icons.Outlined.Refresh, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (hasIssues) stringResource(R.string.sync_retry_button)
+                                        else stringResource(R.string.sync_now_button),
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
 
@@ -752,11 +743,7 @@ fun SyncCenterScreen(
 
                                 if (cloudSnapshots.isEmpty()) {
                                     Text(
-                                        text = if (syncOverview.isCloudLinked) {
-                                            "No cloud snapshots archived yet. Auto-backup creates snapshots when online."
-                                        } else {
-                                            "Connect Admin Google account above to view & restore cloud snapshots."
-                                        },
+                                        text = "No cloud snapshots archived yet. Auto-backup creates snapshots automatically when online.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -811,7 +798,8 @@ fun SyncCenterScreen(
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shadowElevation = 1.5.dp
                         ) {
                             Column(
                                 modifier = Modifier
@@ -860,7 +848,7 @@ fun SyncCenterScreen(
                                     }
                                     Button(
                                         onClick = {
-                                            importBackupLauncher.launch(arrayOf("*/*"))
+                                            importBackupPicker.open()
                                         },
                                         enabled = !isBackupBusy,
                                         colors = ButtonDefaults.buttonColors(containerColor = PriceListSky),
@@ -985,9 +973,10 @@ fun SyncCenterScreen(
                 } else {
                     items(syncItems, key = { it.id }) { item ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shadowElevation = 1.dp
                         ) {
                             Row(
                                 modifier = Modifier

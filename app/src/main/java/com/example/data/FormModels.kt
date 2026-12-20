@@ -114,4 +114,50 @@ fun currentIsoDate(): String =
     SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
 fun currentDisplayDateTime(): String =
-    SimpleDateFormat("dd/MM/yyyy, h:mm a", Locale.US).format(Date())
+    SimpleDateFormat("dd / MMM / yyyy . hh:mm a", Locale.US).format(Date())
+
+fun formatPickedDateWithCurrentTime(utcDateMillis: Long): String {
+    val utcCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = utcDateMillis
+    }
+    val localCal = java.util.Calendar.getInstance().apply {
+        set(
+            utcCal.get(java.util.Calendar.YEAR),
+            utcCal.get(java.util.Calendar.MONTH),
+            utcCal.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+    }
+    return SimpleDateFormat("dd / MMM / yyyy . hh:mm a", Locale.US).format(localCal.time)
+}
+
+fun formatSignDateTimeForDisplay(raw: String): String {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return currentDisplayDateTime()
+    if (clean.contains(" / ") && clean.contains(" . ")) return clean
+    val legacyPatterns = listOf(
+        "dd/MM/yyyy, h:mm a",
+        "dd/MM/yyyy, hh:mm a",
+        "dd/MM/yyyy",
+        "yyyy-MM-dd",
+        "dd-MM-yyyy"
+    )
+    for (pattern in legacyPatterns) {
+        val parsed = runCatching {
+            SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }.parse(clean)
+        }.getOrNull()
+        if (parsed != null) {
+            return if (pattern.contains("a")) {
+                SimpleDateFormat("dd / MMM / yyyy . hh:mm a", Locale.US).format(parsed)
+            } else {
+                val nowCal = java.util.Calendar.getInstance()
+                val dateCal = java.util.Calendar.getInstance().apply {
+                    time = parsed
+                    set(java.util.Calendar.HOUR_OF_DAY, nowCal.get(java.util.Calendar.HOUR_OF_DAY))
+                    set(java.util.Calendar.MINUTE, nowCal.get(java.util.Calendar.MINUTE))
+                }
+                SimpleDateFormat("dd / MMM / yyyy . hh:mm a", Locale.US).format(dateCal.time)
+            }
+        }
+    }
+    return clean
+}

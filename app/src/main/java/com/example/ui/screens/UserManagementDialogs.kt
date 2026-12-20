@@ -121,10 +121,8 @@ fun AddEditUserQuickDialog(
     var loginId by remember { mutableStateOf(initialLoginId) }
     var loginIdManuallyEdited by remember { mutableStateOf(existingRecord != null) }
 
-    var password by remember {
-        mutableStateOf(if (isNew) PasswordSecurity.generateSimplePassword() else "")
-    }
-    var showPassword by remember { mutableStateOf(isNew) }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(true) }
 
     val initialModules = remember(existingRecord?.id) {
         if (existingRecord != null) {

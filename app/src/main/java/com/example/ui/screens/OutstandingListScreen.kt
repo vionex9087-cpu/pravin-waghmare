@@ -3,19 +3,27 @@ package com.example.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,9 +41,9 @@ import com.example.ui.icons.Chat
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Phone
+import com.example.ui.icons.DocumentScanner
 import com.example.ui.icons.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
-import com.example.ui.icons.UploadFile
 import com.example.ui.icons.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,15 +60,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +81,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -78,7 +92,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.OutstandingItemRecord
 import com.example.data.SyncOverviewState
+import com.example.ui.components.AutoFitSingleLineText
+import com.example.ui.components.CompanyLetterheadHeader
+import com.example.ui.components.FormSheetBorder
+import com.example.ui.components.FormSheetDarkText
+import com.example.ui.components.LocalCompanyProfile
+import com.example.ui.components.ScaledFormPaperViewport
+import com.example.ui.components.rememberUniversalFilePicker
 import com.example.ui.theme.BrandCrimson
+import com.example.ui.theme.BrandCrimsonDark
 import com.example.ui.theme.BrandLeafGreen
 import com.example.ui.theme.BrandSproutOrange
 import com.example.ui.theme.OutstandingTeal
@@ -98,9 +120,12 @@ fun OutstandingListScreen(
     onOpenSyncCenter: () -> Unit,
     onSaveItem: (OutstandingItemRecord, (Result<String>) -> Unit) -> Unit,
     onSaveImportedBatch: (List<ImportedOutstandingRow>, (Result<Int>) -> Unit) -> Unit,
-    onDeleteItem: (String, (Result<Unit>) -> Unit) -> Unit
+    onDeleteItem: (String, (Result<Unit>) -> Unit) -> Unit,
+    onSaveImportedBatchWithReconcile: ((List<ImportedOutstandingRow>, Boolean, (Result<Int>) -> Unit) -> Unit)? = null
 ) {
+    BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val companyProfile = LocalCompanyProfile.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -108,13 +133,20 @@ fun OutstandingListScreen(
     var isParsingFile by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<OutstandingItemRecord?>(null) }
     var deleteCandidate by remember { mutableStateOf<OutstandingItemRecord?>(null) }
+    var pendingWhatsAppItem by remember { mutableStateOf<OutstandingItemRecord?>(null) }
+    var actionSheetItem by remember { mutableStateOf<OutstandingItemRecord?>(null) }
+    var mobilePreviewItem by remember { mutableStateOf<OutstandingItemRecord?>(null) }
     val previewRows = remember { mutableStateListOf<ImportedOutstandingRow>() }
     var showPreviewDialog by remember { mutableStateOf(false) }
+    var removeMissingDealersOnImport by remember { mutableStateOf(false) }
+    var sheetZoom by rememberSaveable { mutableFloatStateOf(1f) }
+    // 0 = default, 1 = high-to-low (DESC), 2 = low-to-high (ASC)
+    var amountSortOrder by rememberSaveable { mutableStateOf(0) }
 
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    val filePicker = rememberUniversalFilePicker(
+        title = "Scan Outstanding File",
+        subtitle = "Pick PDF, Excel, CSV, or Photo directly."
+    ) { uri: Uri ->
         isParsingFile = true
         scope.launch {
             val res = DocumentImportParser.parseOutstandingFile(context, uri)
@@ -141,13 +173,14 @@ fun OutstandingListScreen(
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surface
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
             ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -162,59 +195,27 @@ fun OutstandingListScreen(
                             )
                         }
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.ol_screen_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Dealer • Mobile • Amount",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        SyncMiniChip(
-                            syncOverview = syncOverview,
-                            onClick = onOpenSyncCenter,
-                            modifier = Modifier.padding(end = 6.dp)
+                        Text(
+                            text = stringResource(R.string.ol_screen_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp)
                         )
 
-                        Button(
-                            onClick = {
-                                filePicker.launch(
-                                    arrayOf(
-                                        "application/pdf",
-                                        "image/*",
-                                        "text/csv",
-                                        "text/comma-separated-values",
-                                        "text/plain",
-                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        "application/vnd.ms-excel",
-                                        "*/*"
-                                    )
-                                )
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = OutstandingTeal),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        IconButton(
+                            onClick = { filePicker.openDirectFiles() },
                             modifier = Modifier
-                                .height(40.dp)
+                                .minimumInteractiveComponentSize()
                                 .testTag("outstanding_upload_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.UploadFile,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.ol_upload_file),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                imageVector = Icons.Outlined.DocumentScanner,
+                                contentDescription = "Scan Outstanding File",
+                                tint = OutstandingTeal
                             )
                         }
                     }
@@ -264,12 +265,17 @@ fun OutstandingListScreen(
                 }
                 is UiState.Success -> {
                     val allItems = outstandingState.data
-                    val filtered = remember(allItems, searchQuery) {
+                    val filtered = remember(allItems, searchQuery, amountSortOrder) {
                         val q = searchQuery.trim().lowercase(Locale.US)
-                        if (q.isEmpty()) allItems
+                        val matched = if (q.isEmpty()) allItems
                         else allItems.filter {
                             it.dealerName.lowercase(Locale.US).contains(q) ||
                                 it.mobileNumber.contains(q)
+                        }
+                        when (amountSortOrder) {
+                            1 -> matched.sortedByDescending { it.outstandingAmount }
+                            2 -> matched.sortedBy { it.outstandingAmount }
+                            else -> matched
                         }
                     }
                     val totalAmount = remember(filtered) {
@@ -281,54 +287,71 @@ fun OutstandingListScreen(
                             .fillMaxSize()
                             .widthIn(max = 860.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = { Text("Search dealer / shop name or mobile…") },
-                                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                        Surface(color = MaterialTheme.colorScheme.surface) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("outstanding_search_input")
-                            )
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = { Text("Search dealer / shop name or mobile…") },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("outstanding_search_input")
+                                )
 
-                            if (allItems.isNotEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = OutstandingTealBg.copy(alpha = 0.7f),
-                                    border = BorderStroke(1.dp, OutstandingTeal.copy(alpha = 0.25f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                if (allItems.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = OutstandingTealBg.copy(alpha = 0.72f),
+                                        border = BorderStroke(1.dp, OutstandingTeal.copy(alpha = 0.25f))
                                     ) {
-                                        Column {
-                                            Text(
-                                                text = "${filtered.size} Dealers • Total ${formatIndianCurrency(totalAmount)}",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = OutstandingTeal
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.ol_tap_whatsapp),
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${filtered.size} Dealers",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = OutstandingTeal
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.ol_tap_whatsapp),
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    text = "TOTAL OUTSTANDING",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = OutstandingTeal.copy(alpha = 0.85f)
+                                                )
+                                                Text(
+                                                    text = formatIndianCurrency(totalAmount),
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = OutstandingTeal
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         if (filtered.isEmpty()) {
                             Box(
@@ -338,9 +361,10 @@ fun OutstandingListScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(20.dp),
                                     color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shadowElevation = 2.dp
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(24.dp),
@@ -367,42 +391,178 @@ fun OutstandingListScreen(
                                 }
                             }
                         } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = 14.dp,
-                                    end = 14.dp,
-                                    top = 4.dp,
-                                    bottom = 90.dp
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(filtered, key = { it.id }) { item ->
-                                    OutstandingDealerCard(
-                                        item = item,
-                                        onTapAmountWhatsApp = {
-                                            val digits = DocumentImportParser.sanitizeMobileNumber(item.mobileNumber)
-                                            if (digits.length != 10) {
-                                                editingItem = item
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar("Please enter a valid 10-digit mobile number first.")
-                                                }
-                                            } else {
-                                                openWhatsAppReminder(
-                                                    context = context,
-                                                    dealerName = item.dealerName,
-                                                    mobile10Digits = digits,
-                                                    amount = item.outstandingAmount,
-                                                    onError = { msg ->
-                                                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                                                    }
-                                                )
-                                            }
-                                        },
-                                        onEdit = { editingItem = item },
-                                        onDelete = { deleteCandidate = item }
+                            ScaledFormPaperViewport(
+                                baseWidthDp = 595f,
+                                fitWidthDp = 595f,
+                                userZoom = sheetZoom,
+                                minZoom = 0.70f,
+                                maxZoom = 2.50f,
+                                onZoomChange = { sheetZoom = it },
+                                deskBackgroundColor = Color.White,
+                                fillViewportHeight = true,
+                                showOuterFormBorder = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .testTag("outstanding_a4_sheet")
+                            ) { s, sdp, ssp ->
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    CompanyLetterheadHeader(
+                                        scale = s,
+                                        companyNameColor = BrandCrimsonDark,
+                                        dividerColor = FormSheetBorder
+                                    )
+                                    Text(
+                                        text = "DEALER OUTSTANDING STATEMENT",
+                                        color = FormSheetDarkText,
+                                        fontSize = ssp(12.2f),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(top = sdp(6f))
+                                    )
+                                    Text(
+                                        text = "Dealers: ${filtered.size}   •   Total: ${formatIndianCurrency(totalAmount)}",
+                                        color = OutstandingTeal,
+                                        fontSize = ssp(10.5f),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(top = sdp(2f), bottom = sdp(8f))
                                     )
                                 }
+
+                                val srW = sdp(40f)
+                                val mobileW = sdp(142f)
+                                val amountW = sdp(136f)
+                                val borderThick = (0.95f * s).coerceAtLeast(0.75f).dp
+
+                                val sortGlyph = when (amountSortOrder) {
+                                    1 -> " ▼"
+                                    2 -> " ▲"
+                                    else -> " ⇅"
+                                }
+
+                                // Table Header
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
+                                        .background(Color(0xFF0F766E))
+                                ) {
+                                    OutstandingSheetHeaderCell("SR.", srW, borderThick, ssp(10.5f), sdp)
+                                    OutstandingSheetHeaderCell("DEALER NAME", null, borderThick, ssp(10.5f), sdp, Modifier.weight(1f), TextAlign.Start)
+                                    OutstandingSheetHeaderCell("MOBILE NUMBER", mobileW, borderThick, ssp(10.5f), sdp)
+                                    OutstandingSheetHeaderCell(
+                                        text = "OUTSTANDING$sortGlyph",
+                                        width = amountW,
+                                        borderThick = borderThick,
+                                        fontSize = ssp(10.2f),
+                                        sdp = sdp,
+                                        modifier = Modifier
+                                            .clickable(role = Role.Button) {
+                                                amountSortOrder = when (amountSortOrder) {
+                                                    0 -> 1
+                                                    1 -> 2
+                                                    else -> 1
+                                                }
+                                            }
+                                            .testTag("outstanding_sort_header")
+                                    )
+                                }
+
+                                // Table Rows
+                                filtered.forEachIndexed { index, item ->
+                                    val digits = DocumentImportParser.sanitizeMobileNumber(item.mobileNumber)
+                                    val callAction = {
+                                        if (digits.length != 10) {
+                                            editingItem = item
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Please enter a valid 10-digit mobile number first.")
+                                            }
+                                            Unit
+                                        } else {
+                                            openPhoneDialer(
+                                                context = context,
+                                                mobile10Digits = digits,
+                                                onError = { msg ->
+                                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                                }
+                                            )
+                                        }
+                                    }
+                                    val whatsAppAction = {
+                                        if (digits.length != 10) {
+                                            editingItem = item
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Please enter a valid 10-digit mobile number first.")
+                                            }
+                                            Unit
+                                        } else {
+                                            pendingWhatsAppItem = item
+                                        }
+                                    }
+                                    OutstandingSheetDataRow(
+                                        srNo = index + 1,
+                                        item = item,
+                                        srW = srW,
+                                        mobileW = mobileW,
+                                        amountW = amountW,
+                                        borderThick = borderThick,
+                                        scale = s,
+                                        sdp = sdp,
+                                        ssp = ssp,
+                                        rowBg = if (index % 2 == 0) Color.White else Color(0xFFF8FAFC),
+                                        onTapShopActions = { actionSheetItem = item },
+                                        onTapMobileReveal = { mobilePreviewItem = item },
+                                        onTapMobileCall = callAction,
+                                        onTapAmountWhatsApp = whatsAppAction
+                                    )
+                                }
+
+                                // Total Footer Row
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
+                                        .background(Color(0xFFE6F4F1))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .border(borderThick, FormSheetBorder)
+                                            .padding(horizontal = sdp(8f), vertical = sdp(7f)),
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        Text(
+                                            text = "TOTAL (${filtered.size} DEALERS)",
+                                            fontSize = ssp(10.5f),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = FormSheetDarkText
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(amountW)
+                                            .fillMaxHeight()
+                                            .border(borderThick, FormSheetBorder)
+                                            .padding(horizontal = sdp(6f), vertical = sdp(7f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AutoFitSingleLineText(
+                                            text = formatIndianCurrency(totalAmount),
+                                            maxFontSize = ssp(11.5f),
+                                            minFontSize = ssp(7.5f),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF065F46),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(sdp(76f)))
                             }
                         }
                     }
@@ -441,19 +601,123 @@ fun OutstandingListScreen(
     if (showPreviewDialog) {
         OutstandingImportPreviewDialog(
             rows = previewRows,
+            removeMissingDealers = removeMissingDealersOnImport,
+            onToggleRemoveMissing = { removeMissingDealersOnImport = it },
             onDismiss = { showPreviewDialog = false },
             onSaveAll = {
-                onSaveImportedBatch(previewRows.toList()) { res ->
+                val callback: (Result<Int>) -> Unit = { res ->
                     res.onSuccess { count ->
                         showPreviewDialog = false
                         previewRows.clear()
                         scope.launch {
-                            snackbarHostState.showSnackbar("Verified & saved $count outstanding records")
+                            snackbarHostState.showSnackbar("Verified & synced $count outstanding records")
                         }
                     }.onFailure { err ->
                         scope.launch {
                             snackbarHostState.showSnackbar(err.localizedMessage ?: "Save failed")
                         }
+                    }
+                }
+                if (onSaveImportedBatchWithReconcile != null) {
+                    onSaveImportedBatchWithReconcile.invoke(previewRows.toList(), removeMissingDealersOnImport, callback)
+                } else {
+                    onSaveImportedBatch(previewRows.toList(), callback)
+                }
+            }
+        )
+    }
+
+    mobilePreviewItem?.let { target ->
+        val digits = DocumentImportParser.sanitizeMobileNumber(target.mobileNumber)
+        val hasValid = digits.length == 10
+        AlertDialog(
+            onDismissRequest = { mobilePreviewItem = null },
+            modifier = Modifier.testTag("outstanding_mobile_preview_dialog"),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Phone,
+                        contentDescription = null,
+                        tint = if (hasValid) OutstandingTeal else BrandSproutOrange
+                    )
+                    Text(
+                        text = target.dealerName,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hasValid) OutstandingTealBg.copy(alpha = 0.65f) else BrandSproutOrange.copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, if (hasValid) OutstandingTeal.copy(alpha = 0.3f) else BrandSproutOrange.copy(alpha = 0.4f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Dealer Mobile Number",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (hasValid) "+91 $digits" else target.mobileNumber.ifBlank { "Not added" },
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (hasValid) OutstandingTeal else BrandSproutOrange,
+                                modifier = Modifier.testTag("outstanding_mobile_preview_number")
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Tip: Double-tap the phone icon on any row to dial directly.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        mobilePreviewItem = null
+                        if (hasValid) {
+                            openPhoneDialer(context, digits) { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
+                        } else {
+                            editingItem = target
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (hasValid) OutstandingTeal else BrandSproutOrange
+                    ),
+                    modifier = Modifier.testTag("outstanding_mobile_preview_call_button")
+                ) {
+                    Icon(Icons.Outlined.Phone, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (hasValid) "Call Now" else "Add Mobile", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            mobilePreviewItem = null
+                            editingItem = target
+                        }
+                    ) { Text("Edit") }
+                    TextButton(onClick = { mobilePreviewItem = null }) {
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
             }
@@ -500,135 +764,242 @@ fun OutstandingListScreen(
             }
         )
     }
-}
-
-@Composable
-private fun OutstandingDealerCard(
-    item: OutstandingItemRecord,
-    onTapAmountWhatsApp: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val hasValidMobile = DocumentImportParser.sanitizeMobileNumber(item.mobileNumber).length == 10
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("outstanding_item_${item.id}"),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (item.needsReview) BrandSproutOrange else MaterialTheme.colorScheme.outlineVariant
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+    actionSheetItem?.let { target ->
+        val digits = DocumentImportParser.sanitizeMobileNumber(target.mobileNumber)
+        AlertDialog(
+            onDismissRequest = { actionSheetItem = null },
+            modifier = Modifier.testTag("outstanding_action_dialog"),
+            title = {
                 Text(
-                    text = item.dealerName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    text = target.dealerName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
                 )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Phone,
-                        contentDescription = null,
-                        tint = if (hasValidMobile) MaterialTheme.colorScheme.onSurfaceVariant else BrandSproutOrange,
-                        modifier = Modifier.size(14.dp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Mobile: ${digits.ifBlank { target.mobileNumber.ifBlank { "Not added" } }}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = item.mobileNumber.ifBlank { "No mobile number" },
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (hasValidMobile) MaterialTheme.colorScheme.onSurfaceVariant else BrandSproutOrange
+                        text = "Outstanding: ${formatIndianCurrency(target.outstandingAmount)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF15803D)
                     )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RecordSyncDotLabel(syncStatus = item.syncStatus)
-                    if (item.needsReview) {
-                        Text(
-                            text = "Verify",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BrandSproutOrange
-                        )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                actionSheetItem = null
+                                editingItem = target
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Edit", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                actionSheetItem = null
+                                deleteCandidate = target
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = BrandCrimson),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Delete", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                actionSheetItem = null
+                                if (digits.length == 10) {
+                                    openPhoneDialer(context, digits) { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                } else {
+                                    editingItem = target
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Please enter a valid 10-digit mobile number first.")
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = OutstandingTeal),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.Phone, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Call", fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = {
+                                actionSheetItem = null
+                                if (digits.length == 10) {
+                                    pendingWhatsAppItem = target
+                                } else {
+                                    editingItem = target
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Please enter a valid 10-digit mobile number first.")
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Remind", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
+            },
+            confirmButton = {
+                TextButton(onClick = { actionSheetItem = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
+        )
+    }
 
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+    pendingWhatsAppItem?.let { target ->
+        val digits = DocumentImportParser.sanitizeMobileNumber(target.mobileNumber)
+        var messageText by remember(target.id, target.dealerName, target.outstandingAmount) {
+            mutableStateOf(
+                buildWhatsAppReminderMessage(
+                    companyName = companyProfile.displayCompanyName,
+                    dealerName = target.dealerName,
+                    amount = target.outstandingAmount
+                )
+            )
+        }
+        Dialog(
+            onDismissRequest = { pendingWhatsAppItem = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 460.dp)
+                    .testTag("outstanding_whatsapp_confirm_dialog")
             ) {
-                Surface(
-                    onClick = onTapAmountWhatsApp,
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF16A34A).copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, Color(0xFF16A34A).copy(alpha = 0.45f)),
+                Column(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("outstanding_whatsapp_amount_${item.id}")
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Chat,
-                            contentDescription = "Send WhatsApp reminder",
-                            tint = Color(0xFF15803D),
-                            modifier = Modifier.size(16.dp)
+                            contentDescription = null,
+                            tint = Color(0xFF15803D)
                         )
                         Text(
-                            text = formatIndianCurrency(item.outstandingAmount),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF15803D)
+                            text = "Payment Reminder",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold
                         )
                     }
-                }
 
-                Row {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.size(36.dp)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF16A34A).copy(alpha = 0.09f),
+                        border = BorderStroke(1.dp, Color(0xFF16A34A).copy(alpha = 0.25f))
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = "Edit dealer outstanding",
-                            tint = OutstandingTeal,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = target.dealerName,
+                                fontWeight = FontWeight.ExtraBold,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "+91 $digits",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = formatIndianCurrency(target.outstandingAmount),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF15803D)
+                                )
+                            }
+                        }
                     }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(36.dp)
+
+                    OutlinedTextField(
+                        value = messageText,
+                        onValueChange = { messageText = it },
+                        label = { Text("WhatsApp Message") },
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 96.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = "Delete dealer outstanding",
-                            tint = BrandCrimson,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        TextButton(onClick = { pendingWhatsAppItem = null }) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                pendingWhatsAppItem = null
+                                openWhatsAppReminderWithText(
+                                    context = context,
+                                    mobile10Digits = digits,
+                                    message = messageText,
+                                    onError = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                )
+                            },
+                            enabled = messageText.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                            modifier = Modifier.testTag("outstanding_whatsapp_send_confirm")
+                        ) {
+                            Text("Send on WhatsApp", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -637,8 +1008,175 @@ private fun OutstandingDealerCard(
 }
 
 @Composable
+private fun OutstandingSheetHeaderCell(
+    text: String,
+    width: Dp?,
+    borderThick: Dp,
+    fontSize: TextUnit,
+    sdp: (Float) -> Dp,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Center
+) {
+    Box(
+        modifier = modifier
+            .then(if (width != null) Modifier.width(width) else Modifier)
+            .fillMaxHeight()
+            .border(borderThick, FormSheetBorder)
+            .padding(horizontal = sdp(6f), vertical = sdp(7f)),
+        contentAlignment = if (textAlign == TextAlign.Start) Alignment.CenterStart else Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = fontSize,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+            textAlign = textAlign,
+            maxLines = 1
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OutstandingSheetDataRow(
+    srNo: Int,
+    item: OutstandingItemRecord,
+    srW: Dp,
+    mobileW: Dp,
+    amountW: Dp,
+    borderThick: Dp,
+    scale: Float,
+    sdp: (Float) -> Dp,
+    ssp: (Float) -> TextUnit,
+    rowBg: Color,
+    onTapShopActions: () -> Unit,
+    onTapMobileReveal: () -> Unit,
+    onTapMobileCall: () -> Unit,
+    onTapAmountWhatsApp: () -> Unit
+) {
+    val digits = DocumentImportParser.sanitizeMobileNumber(item.mobileNumber)
+    val hasValidMobile = digits.length == 10
+    val displayMobile = if (hasValidMobile) digits else item.mobileNumber.ifBlank { "Add Mobile" }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .heightIn(min = (36f * scale).coerceAtLeast(36f).dp)
+            .background(if (item.needsReview) Color(0xFFFFFBEB) else rowBg)
+            .testTag("outstanding_item_${item.id}")
+    ) {
+        // 1. Sr. No.
+        Box(
+            modifier = Modifier
+                .width(srW)
+                .fillMaxHeight()
+                .border(borderThick, FormSheetBorder)
+                .padding(horizontal = sdp(4f), vertical = sdp(6f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = srNo.toString(),
+                fontSize = ssp(10.5f),
+                fontWeight = FontWeight.Bold,
+                color = FormSheetDarkText,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        // 2. Dealer Name (multi-line so full dealer name is clearly visible)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .border(borderThick, FormSheetBorder)
+                .combinedClickable(
+                    onClick = onTapShopActions,
+                    onLongClick = onTapShopActions
+                )
+                .padding(horizontal = sdp(7f), vertical = sdp(6f))
+                .testTag("outstanding_shop_name_${item.id}"),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = item.dealerName,
+                fontSize = ssp(11f),
+                lineHeight = ssp(14f),
+                fontWeight = FontWeight.ExtraBold,
+                color = FormSheetDarkText,
+                maxLines = 3
+            )
+        }
+
+        // 3. Full Mobile Number + Phone Icon
+        Row(
+            modifier = Modifier
+                .width(mobileW)
+                .fillMaxHeight()
+                .border(borderThick, FormSheetBorder)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onTapMobileReveal,
+                    onDoubleClick = onTapMobileCall,
+                    onLongClick = onTapMobileCall
+                )
+                .padding(horizontal = sdp(6f), vertical = sdp(6f))
+                .testTag("outstanding_call_mobile_${item.id}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(sdp(4f))
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Phone,
+                contentDescription = if (hasValidMobile) "Tap to view mobile, double tap to call" else "Add mobile number",
+                tint = if (hasValidMobile) OutstandingTeal else BrandSproutOrange,
+                modifier = Modifier.size(sdp(13f))
+            )
+            Text(
+                text = displayMobile,
+                fontSize = ssp(11f),
+                fontWeight = FontWeight.ExtraBold,
+                color = if (hasValidMobile) FormSheetDarkText else BrandSproutOrange,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // 4. Outstanding Amount (Tap for WhatsApp Reminder)
+        Box(
+            modifier = Modifier
+                .width(amountW)
+                .fillMaxHeight()
+                .border(borderThick, FormSheetBorder)
+                .background(Color(0xFFECFDF5))
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onTapAmountWhatsApp
+                )
+                .padding(horizontal = sdp(10f), vertical = sdp(7f))
+                .testTag("outstanding_whatsapp_amount_${item.id}"),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            Text(
+                text = formatIndianCurrency(item.outstandingAmount),
+                fontSize = ssp(11.2f),
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF065F46),
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
 private fun OutstandingImportPreviewDialog(
     rows: MutableList<ImportedOutstandingRow>,
+    removeMissingDealers: Boolean,
+    onToggleRemoveMissing: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onSaveAll: () -> Unit
 ) {
@@ -678,6 +1216,38 @@ private fun OutstandingImportPreviewDialog(
                                 fontWeight = FontWeight.Bold,
                                 color = BrandSproutOrange
                             )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = OutstandingTealBg.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, OutstandingTeal.copy(alpha = 0.25f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Full List Sync (Remove Paid-Off Dealers)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OutstandingTeal
+                                    )
+                                    Text(
+                                        text = "Existing dealers update in place without duplicates. Turn on to remove dealers absent from this upload.",
+                                        fontSize = 10.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = removeMissingDealers,
+                                    onCheckedChange = onToggleRemoveMissing,
+                                    modifier = Modifier.testTag("outstanding_reconcile_missing_toggle")
+                                )
+                            }
                         }
                     }
                 }
@@ -894,20 +1464,41 @@ private fun OutstandingEditDialog(
     )
 }
 
-private fun openWhatsAppReminder(
+private fun openPhoneDialer(
     context: Context,
-    dealerName: String,
     mobile10Digits: String,
-    amount: Double,
     onError: (String) -> Unit
 ) {
+    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$mobile10Digits")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching {
+        context.startActivity(intent)
+    }.onFailure {
+        onError("Phone dialer could not be opened on this device.")
+    }
+}
+
+private fun buildWhatsAppReminderMessage(
+    companyName: String,
+    dealerName: String,
+    amount: Double
+): String {
     val formattedAmount = formatIndianCurrency(amount)
-    val message = buildString {
+    return buildString {
         append("नमस्कार $dealerName,\n")
-        append("BLACKWORM AGRITECH PVT LTD तर्फे कळविण्यात येते की आपली थकीत रक्कम (Outstanding Amount) $formattedAmount आहे.\n")
+        append("$companyName तर्फे कळविण्यात येते की आपली थकीत रक्कम (Outstanding Amount) $formattedAmount आहे.\n")
         append("कृपया पेमेंटबाबत सहकार्य करावे. धन्यवाद!")
     }
-    val url = "https://wa.me/91$mobile10Digits?text=${Uri.encode(message)}"
+}
+
+private fun openWhatsAppReminderWithText(
+    context: Context,
+    mobile10Digits: String,
+    message: String,
+    onError: (String) -> Unit
+) {
+    val url = "https://wa.me/91$mobile10Digits?text=${Uri.encode(message.trim())}"
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }

@@ -1,8 +1,15 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,22 +17,27 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import com.example.ui.icons.Casino
 import com.example.ui.icons.DeleteOutline
 import com.example.ui.icons.PictureAsPdf
@@ -43,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,7 +70,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -66,25 +81,30 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AccessPermissionResolver
 import com.example.data.DesignationCatalog
 import com.example.data.EmployeeCodeGenerator
 import com.example.data.FormDropdownCatalogs
 import com.example.data.UserFormRecord
-import com.example.ui.components.AutoChipBadge
+import com.example.ui.components.AutoFitSingleLineText
 import com.example.ui.components.InlineBorderlessSheetInput
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.LocalCompanyProfile
 import com.example.ui.components.PdfActionChooserDialog
 import com.example.ui.components.ScaledFormPaperViewport
 import com.example.ui.components.SheetFieldLabelCell
 import com.example.ui.components.SheetHeaderWithPhoto
 import com.example.ui.components.SheetSectionBanner
 import com.example.ui.components.TapToEditSheetValueCell
+import com.example.ui.components.TapToSelectDateSheetCell
 import com.example.ui.components.TapToSelectMultiModuleDropdownCell
 import com.example.ui.components.TapToSelectSheetDropdownCell
+import com.example.ui.components.rememberUniversalFilePicker
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.LogoutRed
 import com.example.ui.theme.TargetBlue
@@ -96,8 +116,8 @@ import com.example.util.UserFormPdfGenerator
 import kotlinx.coroutines.launch
 
 private const val USER_BASE_WIDTH_DP = 620f
-private const val USER_MIN_ZOOM = 0.75f
-private const val USER_MAX_ZOOM = 2.60f
+private const val USER_MIN_ZOOM = 0.65f
+private const val USER_MAX_ZOOM = 3.50f
 
 private sealed interface ActiveUserCell {
     data object EmpCode : ActiveUserCell
@@ -105,7 +125,6 @@ private sealed interface ActiveUserCell {
     data object FullName : ActiveUserCell
     data object Designation : ActiveUserCell
     data object CenterHq : ActiveUserCell
-    data object SystemRole : ActiveUserCell
     data object MobileNo : ActiveUserCell
     data object AltWhatsapp : ActiveUserCell
     data object EmailId : ActiveUserCell
@@ -130,22 +149,21 @@ private sealed interface ActiveUserCell {
     fun nextCell(): ActiveUserCell? = when (this) {
         EmpCode -> JoiningDate
         JoiningDate -> FullName
-        FullName -> CenterHq
+        FullName -> DateOfBirth
+        DateOfBirth -> Designation
         Designation -> CenterHq
-        CenterHq -> SystemRole
-        SystemRole -> MobileNo
+        CenterHq -> MobileNo
         MobileNo -> AltWhatsapp
         AltWhatsapp -> EmailId
-        EmailId -> State
+        EmailId -> AadhaarNo
+        AadhaarNo -> PinCode
+        PinCode -> PanCardNo
+        PanCardNo -> State
         State -> District
         District -> TalukaTehsil
         TalukaTehsil -> VillageCity
-        VillageCity -> PinCode
-        PinCode -> FullAddress
-        FullAddress -> DateOfBirth
-        DateOfBirth -> AadhaarNo
-        AadhaarNo -> PanCardNo
-        PanCardNo -> BankName
+        VillageCity -> FullAddress
+        FullAddress -> BankName
         BankName -> BankAddress
         BankAddress -> AccountNo
         AccountNo -> IfscCode
@@ -162,31 +180,49 @@ fun UserFormSheetScreen(
     initialRecord: UserFormRecord,
     existingUsers: List<UserFormRecord> = emptyList(),
     isAdmin: Boolean = true,
+    profileRequestMode: Boolean = false,
+    latestProfileRequest: com.example.data.ProfileUpdateRequest? = null,
+    onSubmitProfileRequest: ((com.example.data.ProfileUpdateRequest, (Result<Unit>) -> Unit) -> Unit)? = null,
     onBack: () -> Unit,
     onDelete: (() -> Unit)? = null,
     onSave: (UserFormRecord, (Result<String>) -> Unit) -> Unit
 ) {
+    val canEditPersonalFields = isAdmin || profileRequestMode
     val context = LocalContext.current
     remember { PasswordSecurity.init(context.applicationContext); true }
     val companyLogoPath = LocalCompanyLogoPath.current
+    val companyProfile = LocalCompanyProfile.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val savedMsg = stringResource(R.string.uf_saved_msg)
 
     val isNewUser = initialRecord.id.isBlank()
-    val otherUsers = remember(existingUsers, initialRecord.id) {
-        existingUsers.filter { it.id != initialRecord.id }
+    var activeId by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.id) }
+    val otherUsers = remember(existingUsers, activeId) {
+        existingUsers.filter { it.id != activeId }
     }
     val generatedCodePair = remember(otherUsers) {
         EmployeeCodeGenerator.generateNextCodePair(otherUsers)
     }
 
-    var activeId by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.id) }
     var activeCell by remember { mutableStateOf<ActiveUserCell?>(null) }
     var isSaving by remember { mutableStateOf(false) }
+    var justSaved by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPdfOptions by remember { mutableStateOf(false) }
     var userZoom by rememberSaveable { mutableFloatStateOf(1.0f) }
+
+    BackHandler {
+        activeCell = null
+        onBack()
+    }
+
+    LaunchedEffect(justSaved) {
+        if (justSaved) {
+            kotlinx.coroutines.delay(1600L)
+            justSaved = false
+        }
+    }
 
     var empCode by rememberSaveable(initialRecord.id) {
         mutableStateOf(initialRecord.empCode.ifBlank { generatedCodePair.first })
@@ -205,12 +241,6 @@ fun UserFormSheetScreen(
         )
     }
     var centerHq by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.centerHq) }
-    var systemRole by rememberSaveable(initialRecord.id) {
-        mutableStateOf(
-            initialRecord.systemRole.ifBlank { DesignationCatalog.defaultSystemRoleFor(designation) }
-        )
-    }
-    var systemRoleCustomMode by remember(initialRecord.id) { mutableStateOf(false) }
     var stateCustomMode by remember(initialRecord.id) { mutableStateOf(false) }
 
     var mobileNo by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.mobileNo) }
@@ -260,12 +290,11 @@ fun UserFormSheetScreen(
     var isPasswordLocked by rememberSaveable(initialRecord.id) {
         mutableStateOf(hasExistingSavedPassword)
     }
-    var showSavedPassword by remember { mutableStateOf(false) }
-    var showEditablePassword by remember { mutableStateOf(false) }
+    var showSavedPassword by remember { mutableStateOf(true) }
+    var showEditablePassword by remember { mutableStateOf(true) }
     var lastSyncedUpdatedAt by rememberSaveable(initialRecord.id) {
         mutableLongStateOf(initialRecord.updatedAtMillis)
     }
-    var showChangePasswordConfirm by remember { mutableStateOf(false) }
     var password by rememberSaveable(initialRecord.id) {
         mutableStateOf(if (hasExistingSavedPassword) "" else initialRecord.password)
     }
@@ -281,47 +310,75 @@ fun UserFormSheetScreen(
     }
     var photoPath by rememberSaveable(initialRecord.id) { mutableStateOf(initialRecord.photoPath) }
 
+    LaunchedEffect(initialRecord.id, initialRecord.password, initialRecord.passwordHash) {
+        if (initialRecord.password.isNotBlank() &&
+            activeCell != ActiveUserCell.Password &&
+            isPasswordLocked &&
+            sealedSavedPassword != initialRecord.password
+        ) {
+            sealedSavedPassword = initialRecord.password
+            isPasswordLocked = true
+        } else if (initialRecord.id.isNotBlank() &&
+            (initialRecord.password.isNotBlank() || initialRecord.passwordHash.isNotBlank()) &&
+            !isPasswordLocked &&
+            password.isBlank() &&
+            activeCell != ActiveUserCell.Password
+        ) {
+            sealedSavedPassword = initialRecord.password
+            isPasswordLocked = true
+        }
+    }
+
     LaunchedEffect(existingUsers, activeId) {
         if (activeId.isNotBlank() && !isSaving && activeCell == null) {
             val remote = existingUsers.firstOrNull { it.id == activeId }
-            if (remote != null && remote.updatedAtMillis > lastSyncedUpdatedAt) {
-                empCode = remote.empCode.ifBlank { generatedCodePair.first }
-                joiningDate = remote.joiningDate
-                fullName = remote.fullName
-                designation = remote.designation.ifBlank { DesignationCatalog.options[1] }
-                centerHq = remote.centerHq
-                systemRole = remote.systemRole.ifBlank { DesignationCatalog.defaultSystemRoleFor(designation) }
-                mobileNo = remote.mobileNo
-                altWhatsapp = remote.altWhatsapp
-                emailId = remote.emailId
-                state = FormDropdownCatalogs.normalizeState(remote.state.ifBlank { "Maharashtra" })
-                fullAddress = remote.fullAddress
-                villageCity = remote.villageCity
-                talukaTehsil = remote.talukaTehsil
-                district = remote.district
-                pinCode = remote.pinCode
-                dateOfBirth = remote.dateOfBirth
-                aadhaarNo = remote.aadhaarNo
-                panCardNo = remote.panCardNo
-                bankName = remote.bankName
-                bankAddress = remote.bankAddress
-                accountNo = remote.accountNo
-                ifscCode = remote.ifscCode
-                securityCheque = remote.securityCheque
-                val pair = DealerFormPdfGenerator.parseSecurityChequeNumbers(remote.chequeNo)
-                chequeNo1 = pair.first
-                chequeNo2 = pair.second
-                if (remote.loginId.isNotBlank()) loginId = remote.loginId
-                if (remote.password.isNotBlank()) {
+            if (remote != null) {
+                if (remote.password.isNotBlank() &&
+                    (sealedSavedPassword.isBlank() ||
+                        (remote.password != sealedSavedPassword &&
+                            PasswordSecurity.unsealAdminViewPassword(remote.password).isNotBlank()))
+                ) {
                     sealedSavedPassword = remote.password
-                }
-                if (remote.passwordHash.isNotBlank() || remote.password.isNotBlank()) {
                     isPasswordLocked = true
                 }
-                accountStatus = remote.accountStatus
-                selectedModuleIds = AccessPermissionResolver.resolveAllowedModuleIds(remote)
-                photoPath = remote.photoPath
-                lastSyncedUpdatedAt = remote.updatedAtMillis
+                if (remote.updatedAtMillis > lastSyncedUpdatedAt) {
+                    empCode = remote.empCode.ifBlank { generatedCodePair.first }
+                    joiningDate = remote.joiningDate
+                    fullName = remote.fullName
+                    designation = remote.designation.ifBlank { DesignationCatalog.options[1] }
+                    centerHq = remote.centerHq
+                    mobileNo = remote.mobileNo
+                    altWhatsapp = remote.altWhatsapp
+                    emailId = remote.emailId
+                    state = FormDropdownCatalogs.normalizeState(remote.state.ifBlank { "Maharashtra" })
+                    fullAddress = remote.fullAddress
+                    villageCity = remote.villageCity
+                    talukaTehsil = remote.talukaTehsil
+                    district = remote.district
+                    pinCode = remote.pinCode
+                    dateOfBirth = remote.dateOfBirth
+                    aadhaarNo = remote.aadhaarNo
+                    panCardNo = remote.panCardNo
+                    bankName = remote.bankName
+                    bankAddress = remote.bankAddress
+                    accountNo = remote.accountNo
+                    ifscCode = remote.ifscCode
+                    securityCheque = remote.securityCheque
+                    val pair = DealerFormPdfGenerator.parseSecurityChequeNumbers(remote.chequeNo)
+                    chequeNo1 = pair.first
+                    chequeNo2 = pair.second
+                    if (remote.loginId.isNotBlank()) loginId = remote.loginId
+                    if (remote.password.isNotBlank()) {
+                        sealedSavedPassword = remote.password
+                    }
+                    if (remote.passwordHash.isNotBlank() || remote.password.isNotBlank()) {
+                        isPasswordLocked = true
+                    }
+                    accountStatus = remote.accountStatus
+                    selectedModuleIds = AccessPermissionResolver.resolveAllowedModuleIds(remote)
+                    photoPath = remote.photoPath
+                    lastSyncedUpdatedAt = remote.updatedAtMillis
+                }
             }
         }
     }
@@ -332,25 +389,32 @@ fun UserFormSheetScreen(
         isOwner = isOwnerAdmin
     )
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+    val photoPicker = rememberUniversalFilePicker(
+        title = "Upload Staff Photo / File",
+        subtitle = "Capture live via Camera or pick from Gallery, WhatsApp files, Downloads, or any format.",
+        currentPhotoPath = photoPath,
+        onRemovePhoto = if (canEditPersonalFields) ({ photoPath = "" }) else null
     ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                try {
-                    photoPath = PhotoStorageHelper.savePickedPhoto(context, uri, "user")
-                } catch (_: Exception) {
-                    snackbarHostState.showSnackbar("Failed to load photo")
-                }
+        scope.launch {
+            try {
+                photoPath = PhotoStorageHelper.savePickedPhoto(context, uri, "user")
+            } catch (_: Exception) {
+                snackbarHostState.showSnackbar("Failed to load photo or file")
             }
         }
     }
 
-    fun buildRecord(): UserFormRecord {
+    fun buildRecord(forPdf: Boolean = false): UserFormRecord {
         val serializedMods = if (isOwnerAdmin) {
             AccessPermissionResolver.ALL_MARKER
         } else {
             AccessPermissionResolver.serializeModuleIds(selectedModuleIds)
+        }
+        val resolvedPassword = when {
+            !isPasswordLocked -> password.trim()
+            forPdf && isAdmin && sealedSavedPassword.isNotBlank() ->
+                PasswordSecurity.unsealAdminViewPassword(sealedSavedPassword)
+            else -> ""
         }
         return initialRecord.copy(
             id = activeId,
@@ -360,7 +424,7 @@ fun UserFormSheetScreen(
             fullName = fullName.trim(),
             designation = designation.trim(),
             centerHq = centerHq.trim(),
-            systemRole = systemRole.trim(),
+            systemRole = DesignationCatalog.defaultSystemRoleFor(designation),
             mobileNo = mobileNo.trim(),
             altWhatsapp = altWhatsapp.trim(),
             emailId = emailId.trim(),
@@ -380,7 +444,7 @@ fun UserFormSheetScreen(
             securityCheque = securityCheque,
             chequeNo = DealerFormPdfGenerator.formatSecurityChequeText(chequeNo1, chequeNo2),
             loginId = loginId.trim(),
-            password = if (isPasswordLocked) "" else password.trim(),
+            password = resolvedPassword,
             accountStatus = accountStatus,
             accessMode = computedAccessSummary,
             allowedModuleIds = serializedMods,
@@ -395,9 +459,10 @@ fun UserFormSheetScreen(
             try {
                 UserFormPdfGenerator.generateAndSharePdf(
                     context = context,
-                    record = buildRecord(),
+                    record = buildRecord(forPdf = true),
                     logoPath = companyLogoPath,
-                    includeCredentials = isAdmin
+                    includeCredentials = isAdmin,
+                    companyProfile = companyProfile
                 )
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(e.localizedMessage ?: "PDF share failed")
@@ -411,9 +476,10 @@ fun UserFormSheetScreen(
             try {
                 val (_, location) = UserFormPdfGenerator.downloadPdf(
                     context = context,
-                    record = buildRecord(),
+                    record = buildRecord(forPdf = true),
                     logoPath = companyLogoPath,
-                    includeCredentials = isAdmin
+                    includeCredentials = isAdmin,
+                    companyProfile = companyProfile
                 )
                 snackbarHostState.showSnackbar("PDF saved to $location")
             } catch (e: Exception) {
@@ -423,8 +489,50 @@ fun UserFormSheetScreen(
     }
 
     fun triggerSave() {
-        if (!isAdmin || isSaving) return
+        if (!canEditPersonalFields || isSaving) return
         activeCell = null
+        if (profileRequestMode && onSubmitProfileRequest != null) {
+            if (fullName.trim().isEmpty()) {
+                scope.launch { snackbarHostState.showSnackbar("Full Name is required") }
+                return
+            }
+            isSaving = true
+            val req = com.example.data.ProfileUpdateRequest(
+                userId = activeId.ifBlank { initialRecord.id },
+                requesterName = initialRecord.fullName.ifBlank { fullName.trim() },
+                fullName = fullName.trim(),
+                mobileNo = mobileNo.trim(),
+                altWhatsapp = altWhatsapp.trim(),
+                emailId = emailId.trim(),
+                dateOfBirth = dateOfBirth.trim(),
+                state = state.trim(),
+                fullAddress = fullAddress.trim(),
+                villageCity = villageCity.trim(),
+                talukaTehsil = talukaTehsil.trim(),
+                district = district.trim(),
+                pinCode = pinCode.trim(),
+                aadhaarNo = aadhaarNo.trim(),
+                panCardNo = panCardNo.trim().uppercase(),
+                bankName = bankName.trim(),
+                bankAddress = bankAddress.trim(),
+                accountNo = accountNo.trim(),
+                ifscCode = ifscCode.trim().uppercase()
+            )
+            onSubmitProfileRequest(req) { result ->
+                isSaving = false
+                result.onSuccess {
+                    justSaved = true
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Profile update submitted for ASM / Admin approval")
+                    }
+                }.onFailure { err ->
+                    scope.launch {
+                        snackbarHostState.showSnackbar(err.localizedMessage ?: "Failed to submit update")
+                    }
+                }
+            }
+            return
+        }
         val rawPassTrimmed = password.trim()
         if (!isPasswordLocked && rawPassTrimmed.isNotEmpty() && rawPassTrimmed.length < 4) {
             scope.launch {
@@ -433,10 +541,25 @@ fun UserFormSheetScreen(
             return
         }
         val rec = buildRecord()
+        val normalizedName = rec.fullName.trim().replace(Regex("\\s+"), " ").lowercase(java.util.Locale.US)
+        val duplicateNameUser = otherUsers.firstOrNull {
+            it.fullName.trim().replace(Regex("\\s+"), " ").lowercase(java.util.Locale.US) == normalizedName
+        }
+        val mobile10 = rec.mobileNo.filter { it.isDigit() }.let { if (it.length >= 10) it.takeLast(10) else it }
+        val duplicateMobileUser = if (mobile10.length >= 10) {
+            otherUsers.firstOrNull { other ->
+                val other10 = other.mobileNo.filter { it.isDigit() }.let { if (it.length >= 10) it.takeLast(10) else it }
+                other10 == mobile10
+            }
+        } else {
+            null
+        }
         val missingError = when {
             rec.fullName.isBlank() -> "Full Name is required"
+            duplicateNameUser != null -> "User '${duplicateNameUser.fullName}' already exists. Duplicate user is not allowed."
             rec.designation.isBlank() -> "Designation is required"
             rec.mobileNo.isBlank() -> "Mobile No is required"
+            duplicateMobileUser != null -> "Mobile number '${rec.mobileNo}' is already registered for ${duplicateMobileUser.fullName}."
             rec.state.isBlank() -> "State is required"
             rec.district.isBlank() -> "District is required"
             rec.talukaTehsil.isBlank() -> "Tehsil is required"
@@ -460,12 +583,13 @@ fun UserFormSheetScreen(
                     sealedSavedPassword = PasswordSecurity.sealAdminViewPassword(rawPassTrimmed)
                         .ifBlank { rawPassTrimmed }
                 }
-                if (rawPassTrimmed.isNotEmpty() || isPasswordLocked) {
+                if (rawPassTrimmed.isNotEmpty() || isPasswordLocked || hasExistingSavedPassword) {
                     isPasswordLocked = true
                     password = ""
                 }
-                showSavedPassword = false
-                showEditablePassword = false
+                showSavedPassword = true
+                showEditablePassword = true
+                justSaved = true
                 lastSyncedUpdatedAt = System.currentTimeMillis()
                 scope.launch { snackbarHostState.showSnackbar(savedMsg) }
             }.onFailure { err ->
@@ -484,12 +608,15 @@ fun UserFormSheetScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surface) {
+            androidx.compose.material3.Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
+            ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(52.dp)
                             .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -504,60 +631,117 @@ fun UserFormSheetScreen(
                         }
                         Text(
                             text = "Profile Form",
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        AutoChipBadge(
-                            text = empCode.ifBlank { autoCodeLabel },
-                            borderColor = BrandCrimson,
-                            textColor = BrandCrimson
-                        )
-                        if (isAdmin && onDelete != null && activeId.isNotBlank()) {
-                            IconButton(
-                                onClick = { showDeleteConfirm = true },
-                                modifier = Modifier.testTag("uf_form_delete_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = stringResource(R.string.ts_delete),
-                                    tint = LogoutRed
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                activeCell = null
-                                showPdfOptions = true
-                            },
-                            modifier = Modifier.testTag("uf_form_share_pdf_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PictureAsPdf,
-                                contentDescription = stringResource(R.string.uf_share_pdf),
-                                tint = TargetBlue
-                            )
-                        }
-                        if (isAdmin) {
-                            IconButton(
-                                onClick = { triggerSave() },
-                                enabled = !isSaving,
-                                modifier = Modifier.testTag("uf_save_button")
+                            if (isAdmin && onDelete != null && activeId.isNotBlank()) {
+                                Surface(
+                                    onClick = { showDeleteConfirm = true },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = LogoutRed.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, LogoutRed.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("uf_form_delete_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = stringResource(R.string.ts_delete),
+                                            tint = LogoutRed,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    activeCell = null
+                                    showPdfOptions = true
+                                },
+                                shape = RoundedCornerShape(9.dp),
+                                color = TargetBlue.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, TargetBlue.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("uf_form_share_pdf_button")
                             ) {
-                                if (isSaving) {
-                                    CircularProgressIndicator(
-                                        color = BrandCrimson,
-                                        strokeWidth = 2.dp,
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PictureAsPdf,
+                                        contentDescription = "PDF",
+                                        tint = TargetBlue,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Save,
-                                        contentDescription = stringResource(R.string.uf_save),
-                                        tint = BrandCrimson
-                                    )
+                                }
+                            }
+                            if (canEditPersonalFields) {
+                                val pulseTransition = rememberInfiniteTransition(label = "ufSavePulse")
+                                val pulseScale by pulseTransition.animateFloat(
+                                    initialValue = 0.94f,
+                                    targetValue = 1.08f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
+                                        repeatMode = RepeatMode.Reverse
+                                    ),
+                                    label = "ufSavePulseScale"
+                                )
+                                val savedBounceScale by animateFloatAsState(
+                                    targetValue = if (justSaved) 1.12f else 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    ),
+                                    label = "ufSavedBounce"
+                                )
+                                Surface(
+                                    onClick = { if (!isSaving) triggerSave() },
+                                    enabled = !isSaving,
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (justSaved) UserFormGreen else BrandCrimson,
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("uf_save_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        when {
+                                            isSaving -> CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            justSaved -> Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = stringResource(R.string.uf_save),
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .size(19.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = savedBounceScale
+                                                        scaleY = savedBounceScale
+                                                    }
+                                            )
+                                            else -> Icon(
+                                                imageVector = Icons.Rounded.Save,
+                                                contentDescription = stringResource(R.string.uf_save),
+                                                tint = Color.White,
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = pulseScale
+                                                        scaleY = pulseScale
+                                                    }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -578,22 +762,53 @@ fun UserFormSheetScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) { s, sdp, ssp ->
-            val labelW = sdp(132f)
-            val rowH = sdp(42f)
+            val labelW = sdp(120f)
+            val rowH = sdp(46f)
+            val lblMax = 14.8f
+            val lblMin = 10.4f
+            val valMax = 17.9f
+            val valMin = 11.2f
+            val pickMax = 16.9f
+            val pickMin = 10.8f
+
+            if (profileRequestMode && latestProfileRequest != null) {
+                val bannerColor = when (latestProfileRequest.status) {
+                    com.example.data.ProfileUpdateStatus.APPROVED -> UserFormGreen
+                    com.example.data.ProfileUpdateStatus.REJECTED -> LogoutRed
+                    else -> Color(0xFFD97706)
+                }
+                val bannerText = when (latestProfileRequest.status) {
+                    com.example.data.ProfileUpdateStatus.APPROVED -> "Last update request approved by ${latestProfileRequest.reviewedByName.ifBlank { "Admin" }}"
+                    com.example.data.ProfileUpdateStatus.REJECTED -> "Last update rejected${latestProfileRequest.reviewRemark.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""}"
+                    else -> "Update request pending ASM / Admin approval"
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(bannerColor.copy(alpha = 0.12f))
+                        .border((0.8f * s).coerceAtLeast(0.6f).dp, bannerColor.copy(alpha = 0.45f))
+                        .padding(horizontal = sdp(10f), vertical = sdp(6f))
+                ) {
+                    Text(
+                        text = bannerText,
+                        color = bannerColor,
+                        fontSize = ssp(10.8f),
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
 
             SheetHeaderWithPhoto(
                 showTaglineOrange = false,
                 photoPath = photoPath,
-                photoHintText = if (isAdmin) "CLICK TO ADD PHOTO" else "PHOTO",
+                photoHintText = if (canEditPersonalFields) "CAMERA / GALLERY" else "PHOTO",
                 onPickPhoto = {
-                    if (isAdmin) {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                    if (canEditPersonalFields) {
+                        photoPicker.open()
                     }
                 },
                 scale = s,
-                enabled = isAdmin
+                enabled = canEditPersonalFields
             )
 
             SheetSectionBanner(
@@ -602,8 +817,16 @@ fun UserFormSheetScreen(
                 scale = s
             )
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("USER / EMP CODE NO -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "USER / EMP CODE NO -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 if (isAdmin) {
                     TapToEditSheetValueCell(
                         isActive = activeCell == ActiveUserCell.EmpCode,
@@ -611,55 +834,79 @@ fun UserFormSheetScreen(
                         placeholder = generatedCodePair.first,
                         height = rowH,
                         scale = s,
+                        maxLines = 1,
+                        maxFontSize = valMax,
+                        minFontSize = valMin,
                         valueColor = BrandCrimson,
                         capitalization = KeyboardCapitalization.Characters,
                         onActivate = { activeCell = ActiveUserCell.EmpCode },
                         onValueChange = { empCode = it },
                         onNext = { activeCell = ActiveUserCell.EmpCode.nextCell() },
-                        modifier = Modifier.weight(1f).testTag("uf_empcode_input")
+                        modifier = Modifier.weight(1f).fillMaxHeight().testTag("uf_empcode_input")
                     )
                 } else {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(rowH)
+                            .fillMaxHeight()
+                            .heightIn(min = rowH)
                             .border((0.8f * s).coerceAtLeast(0.5f).dp, com.example.ui.components.FormSheetBorder)
                             .background(Color(0xFFF8FAFC))
                             .padding(horizontal = sdp(6f)),
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        Text(
-                            text = empCode.ifBlank { autoCodeLabel },
+                        AutoFitSingleLineText(
+                            text = if (isOwnerAdmin) "OWNER" else empCode.ifBlank { autoCodeLabel },
                             color = BrandCrimson,
-                            fontSize = ssp(10.5f),
-                            fontWeight = FontWeight.ExtraBold
+                            maxFontSize = ssp(valMax),
+                            minFontSize = ssp(valMin),
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
-                SheetFieldLabelCell("JOINING DATE -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.JoiningDate,
-                    value = joiningDate,
-                    placeholder = "YYYY-MM-DD",
+                SheetFieldLabelCell(
+                    label = "JOINING DATE -",
+                    width = labelW,
                     height = rowH,
                     scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                TapToSelectDateSheetCell(
+                    value = joiningDate,
+                    placeholder = "DD/MM/YYYY",
+                    height = rowH,
+                    scale = s,
+                    maxFontSize = pickMax,
+                    minFontSize = pickMin,
                     enabled = isAdmin,
-                    onActivate = { activeCell = ActiveUserCell.JoiningDate },
-                    onValueChange = { joiningDate = it },
-                    onNext = { activeCell = ActiveUserCell.JoiningDate.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    onDateSelected = { joiningDate = it },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("FULL NAME -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "FULL NAME -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.FullName,
                     value = fullName,
                     placeholder = "ENTER FULL NAME",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.FullName },
                     onValueChange = { newName ->
@@ -669,36 +916,50 @@ fun UserFormSheetScreen(
                         }
                     },
                     onNext = { activeCell = ActiveUserCell.FullName.nextCell() },
-                    modifier = Modifier.weight(1f).testTag("uf_fullname_input")
+                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("uf_fullname_input")
+                )
+                SheetFieldLabelCell(
+                    label = "DATE OF BIRTH -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                TapToSelectDateSheetCell(
+                    value = dateOfBirth,
+                    placeholder = "DD/MM/YYYY",
+                    height = rowH,
+                    scale = s,
+                    maxFontSize = pickMax,
+                    minFontSize = pickMin,
+                    enabled = canEditPersonalFields,
+                    onDateSelected = { dateOfBirth = it },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("DESIGNATION -", labelW, height = rowH, scale = s)
-                if (!isAdmin) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(rowH)
-                            .border((0.8f * s).coerceAtLeast(0.5f).dp, com.example.ui.components.FormSheetBorder)
-                            .background(Color(0xFFF8FAFC))
-                            .padding(horizontal = sdp(6f)),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = designation,
-                            color = com.example.ui.components.FormSheetDarkText,
-                            fontSize = ssp(10.5f),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                } else if (designationCustomMode || activeCell == ActiveUserCell.Designation) {
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "DESIGNATION -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                if (isAdmin && (designationCustomMode || activeCell == ActiveUserCell.Designation)) {
                     TapToEditSheetValueCell(
                         isActive = activeCell == ActiveUserCell.Designation,
                         value = if (designation == DesignationCatalog.OTHER_OPTION) "" else designation,
                         placeholder = "Type Designation",
                         height = rowH,
                         scale = s,
+                        maxLines = 1,
+                        maxFontSize = valMax,
+                        minFontSize = valMin,
                         capitalization = KeyboardCapitalization.Words,
                         onActivate = { activeCell = ActiveUserCell.Designation },
                         onValueChange = { designation = it },
@@ -706,7 +967,7 @@ fun UserFormSheetScreen(
                             designationCustomMode = false
                             activeCell = ActiveUserCell.Designation.nextCell()
                         },
-                        modifier = Modifier.weight(1f).testTag("custom_designation_input")
+                        modifier = Modifier.weight(1f).fillMaxHeight().testTag("custom_designation_input")
                     )
                 } else {
                     TapToSelectSheetDropdownCell(
@@ -715,12 +976,13 @@ fun UserFormSheetScreen(
                         options = DesignationCatalog.options,
                         height = rowH,
                         scale = s,
+                        singleLine = true,
+                        maxFontSize = pickMax,
+                        minFontSize = pickMin,
+                        enabled = isAdmin,
                         onOptionSelected = { newDesig ->
                             designationCustomMode = false
                             designation = newDesig
-                            if (!systemRoleCustomMode) {
-                                systemRole = DesignationCatalog.defaultSystemRoleFor(newDesig)
-                            }
                             if (DesignationCatalog.isOwnerDesignation(newDesig)) {
                                 selectedModuleIds = AccessPermissionResolver.allModuleIds()
                             }
@@ -732,141 +994,217 @@ fun UserFormSheetScreen(
                             }
                             activeCell = ActiveUserCell.Designation
                         },
-                        modifier = Modifier.weight(1f).testTag("designation_dropdown_trigger")
+                        modifier = Modifier.weight(1f).fillMaxHeight().testTag("designation_dropdown_trigger")
                     )
                 }
-                SheetFieldLabelCell("CENTER (HQ) -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "CENTER (HQ) -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.CenterHq,
                     value = centerHq,
                     placeholder = "HEADQUARTER",
                     height = rowH,
                     scale = s,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
                     enabled = isAdmin,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.CenterHq },
                     onValueChange = { centerHq = it },
                     onNext = { activeCell = ActiveUserCell.CenterHq.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("SYSTEM ROLE -", labelW, height = rowH, scale = s)
-                if (isAdmin && (systemRoleCustomMode || activeCell == ActiveUserCell.SystemRole)) {
-                    TapToEditSheetValueCell(
-                        isActive = activeCell == ActiveUserCell.SystemRole,
-                        value = systemRole,
-                        placeholder = "Enter Custom Role",
-                        height = rowH,
-                        scale = s,
-                        enabled = isAdmin,
-                        capitalization = KeyboardCapitalization.Words,
-                        onActivate = { activeCell = ActiveUserCell.SystemRole },
-                        onValueChange = { systemRole = it },
-                        onNext = {
-                            systemRoleCustomMode = false
-                            activeCell = ActiveUserCell.SystemRole.nextCell()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                } else {
-                    TapToSelectSheetDropdownCell(
-                        value = systemRole,
-                        placeholder = "Select System Role",
-                        options = FormDropdownCatalogs.systemRoles,
-                        height = rowH,
-                        scale = s,
-                        enabled = isAdmin,
-                        onOptionSelected = { selectedRole ->
-                            systemRoleCustomMode = false
-                            systemRole = selectedRole
-                        },
-                        onCustomSelected = {
-                            systemRoleCustomMode = true
-                            activeCell = ActiveUserCell.SystemRole
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("MOBILE NO -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "MOBILE NO -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.MobileNo,
                     value = mobileNo,
                     placeholder = "10 DIGIT MOBILE",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     keyboardType = KeyboardType.Phone,
                     onActivate = { activeCell = ActiveUserCell.MobileNo },
                     onValueChange = { mobileNo = it.filter { ch -> ch.isDigit() || ch == '+' }.take(14) },
                     onNext = { activeCell = ActiveUserCell.MobileNo.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("ALT / WHATSAPP -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "ALT / WHATSAPP -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.AltWhatsapp,
                     value = altWhatsapp,
                     placeholder = "ALT CONTACT",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     keyboardType = KeyboardType.Phone,
                     onActivate = { activeCell = ActiveUserCell.AltWhatsapp },
                     onValueChange = { altWhatsapp = it.filter { ch -> ch.isDigit() || ch == '+' }.take(14) },
                     onNext = { activeCell = ActiveUserCell.AltWhatsapp.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("EMAIL ID -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "EMAIL ID -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.EmailId,
                     value = emailId,
                     placeholder = "user@gmail.com",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     keyboardType = KeyboardType.Email,
                     onActivate = { activeCell = ActiveUserCell.EmailId },
                     onValueChange = { emailId = it },
                     onNext = { activeCell = ActiveUserCell.EmailId.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+                SheetFieldLabelCell(
+                    label = "AADHAAR NO -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                TapToEditSheetValueCell(
+                    isActive = activeCell == ActiveUserCell.AadhaarNo,
+                    value = aadhaarNo,
+                    placeholder = "12 DIGIT AADHAAR",
+                    height = rowH,
+                    scale = s,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
+                    keyboardType = KeyboardType.Number,
+                    onActivate = { activeCell = ActiveUserCell.AadhaarNo },
+                    onValueChange = { aadhaarNo = it.filter { ch -> ch.isDigit() || ch == ' ' }.take(14) },
+                    onNext = { activeCell = ActiveUserCell.AadhaarNo.nextCell() },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            if (isAdmin) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border((0.8f * s).coerceAtLeast(0.5f).dp, com.example.ui.components.FormSheetBorder)
-                        .background(Color(0xFFEFF6FF))
-                        .padding(horizontal = sdp(8f), vertical = sdp(4f))
-                ) {
-                    Text(
-                        text = "TEAM CLOUD LINK: Enter employee's Gmail ID above so their phone joins this company automatically (no separate company setup needed).",
-                        color = TargetBlue,
-                        fontSize = ssp(8.5f),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "PIN CODE -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                TapToEditSheetValueCell(
+                    isActive = activeCell == ActiveUserCell.PinCode,
+                    value = pinCode,
+                    placeholder = "416409",
+                    height = rowH,
+                    scale = s,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
+                    keyboardType = KeyboardType.Number,
+                    onActivate = { activeCell = ActiveUserCell.PinCode },
+                    onValueChange = { pinCode = it.filter { ch -> ch.isDigit() }.take(6) },
+                    onNext = { activeCell = ActiveUserCell.PinCode.nextCell() },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+                SheetFieldLabelCell(
+                    label = "PAN CARD NO -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                TapToEditSheetValueCell(
+                    isActive = activeCell == ActiveUserCell.PanCardNo,
+                    value = panCardNo,
+                    placeholder = "ABCDE1234F",
+                    height = rowH,
+                    scale = s,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
+                    capitalization = KeyboardCapitalization.Characters,
+                    onActivate = { activeCell = ActiveUserCell.PanCardNo },
+                    onValueChange = { panCardNo = it.uppercase().take(10) },
+                    onNext = { activeCell = ActiveUserCell.PanCardNo.nextCell() },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
             }
 
-            // Location fields strictly in State -> District -> Tehsil -> Village -> Pin Code order
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("STATE -", labelW, height = rowH, scale = s)
-                if (isAdmin && (stateCustomMode || activeCell == ActiveUserCell.State)) {
+            // Location fields in State -> District -> Tehsil -> Village order
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "STATE -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
+                if (canEditPersonalFields && (stateCustomMode || activeCell == ActiveUserCell.State)) {
                     TapToEditSheetValueCell(
                         isActive = activeCell == ActiveUserCell.State,
                         value = state,
                         placeholder = "Enter State",
                         height = rowH,
                         scale = s,
-                        enabled = isAdmin,
+                        maxLines = 1,
+                        maxFontSize = valMax,
+                        minFontSize = valMin,
+                        enabled = canEditPersonalFields,
                         capitalization = KeyboardCapitalization.Words,
                         onActivate = { activeCell = ActiveUserCell.State },
                         onValueChange = { state = it },
@@ -874,7 +1212,7 @@ fun UserFormSheetScreen(
                             stateCustomMode = false
                             activeCell = ActiveUserCell.State.nextCell()
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                 } else {
                     TapToSelectSheetDropdownCell(
@@ -883,143 +1221,126 @@ fun UserFormSheetScreen(
                         options = FormDropdownCatalogs.states,
                         height = rowH,
                         scale = s,
-                        enabled = isAdmin,
+                        singleLine = true,
+                        maxFontSize = pickMax,
+                        minFontSize = pickMin,
+                        enabled = canEditPersonalFields,
                         onOptionSelected = { selectedState ->
                             stateCustomMode = false
-                            state = selectedState
+                            state = FormDropdownCatalogs.toEnglishState(selectedState)
                         },
                         onCustomSelected = {
                             stateCustomMode = true
                             activeCell = ActiveUserCell.State
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
                 }
-                SheetFieldLabelCell("DISTRICT -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "DISTRICT -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.District,
                     value = district,
                     placeholder = "DISTRICT",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.District },
                     onValueChange = { district = it },
                     onNext = { activeCell = ActiveUserCell.District.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("TEHSIL -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "TEHSIL -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.TalukaTehsil,
                     value = talukaTehsil,
                     placeholder = "TEHSIL",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.TalukaTehsil },
                     onValueChange = { talukaTehsil = it },
                     onNext = { activeCell = ActiveUserCell.TalukaTehsil.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("VILLAGE -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "VILLAGE -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.VillageCity,
                     value = villageCity,
                     placeholder = "VILLAGE",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.VillageCity },
                     onValueChange = { villageCity = it },
                     onNext = { activeCell = ActiveUserCell.VillageCity.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("PIN CODE -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.PinCode,
-                    value = pinCode,
-                    placeholder = "416409",
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "FULL ADDRESS -",
+                    width = labelW,
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
-                    keyboardType = KeyboardType.Number,
-                    onActivate = { activeCell = ActiveUserCell.PinCode },
-                    onValueChange = { pinCode = it.filter { ch -> ch.isDigit() }.take(6) },
-                    onNext = { activeCell = ActiveUserCell.PinCode.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
                 )
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("FULL ADDRESS -", labelW, height = rowH, scale = s)
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.FullAddress,
                     value = fullAddress,
                     placeholder = "FULL ADDRESS",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 2,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.FullAddress },
                     onValueChange = { fullAddress = it },
                     onNext = { activeCell = ActiveUserCell.FullAddress.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("DATE OF BIRTH -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.DateOfBirth,
-                    value = dateOfBirth,
-                    placeholder = "DD/MM/YYYY",
-                    height = rowH,
-                    scale = s,
-                    enabled = isAdmin,
-                    onActivate = { activeCell = ActiveUserCell.DateOfBirth },
-                    onValueChange = { dateOfBirth = it },
-                    onNext = { activeCell = ActiveUserCell.DateOfBirth.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-                SheetFieldLabelCell("AADHAAR NO -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.AadhaarNo,
-                    value = aadhaarNo,
-                    placeholder = "12 DIGIT AADHAAR",
-                    height = rowH,
-                    scale = s,
-                    enabled = isAdmin,
-                    keyboardType = KeyboardType.Number,
-                    onActivate = { activeCell = ActiveUserCell.AadhaarNo },
-                    onValueChange = { aadhaarNo = it.filter { ch -> ch.isDigit() || ch == ' ' }.take(14) },
-                    onNext = { activeCell = ActiveUserCell.AadhaarNo.nextCell() },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("PAN CARD NO -", labelW, height = rowH, scale = s)
-                TapToEditSheetValueCell(
-                    isActive = activeCell == ActiveUserCell.PanCardNo,
-                    value = panCardNo,
-                    placeholder = "ABCDE1234F",
-                    height = rowH,
-                    scale = s,
-                    enabled = isAdmin,
-                    capitalization = KeyboardCapitalization.Characters,
-                    onActivate = { activeCell = ActiveUserCell.PanCardNo },
-                    onValueChange = { panCardNo = it.uppercase().take(10) },
-                    onNext = { activeCell = ActiveUserCell.PanCardNo.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
@@ -1029,106 +1350,179 @@ fun UserFormSheetScreen(
                 scale = s
             )
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("BANK NAME -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "BANK NAME -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.BankName,
                     value = bankName,
                     placeholder = "BANK NAME (E.G. STATE BANK OF INDIA)",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.BankName },
                     onValueChange = { bankName = it },
                     onNext = { activeCell = ActiveUserCell.BankName.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("BANK ADDRESS -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "BANK ADDRESS -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.BankAddress,
                     value = bankAddress,
                     placeholder = "BRANCH / BANK ADDRESS",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.BankAddress },
                     onValueChange = { bankAddress = it },
                     onNext = { activeCell = ActiveUserCell.BankAddress.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("ACCOUNT NO -", labelW, height = rowH, scale = s)
+            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                SheetFieldLabelCell(
+                    label = "ACCOUNT NO -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.AccountNo,
                     value = accountNo,
                     placeholder = "ACCOUNT NUMBER",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     keyboardType = KeyboardType.Number,
                     onActivate = { activeCell = ActiveUserCell.AccountNo },
                     onValueChange = { accountNo = it.filter { ch -> ch.isDigit() } },
                     onNext = { activeCell = ActiveUserCell.AccountNo.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("IFSC CODE -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "IFSC CODE -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToEditSheetValueCell(
                     isActive = activeCell == ActiveUserCell.IfscCode,
                     value = ifscCode,
                     placeholder = "SBIN000XXXX",
                     height = rowH,
                     scale = s,
-                    enabled = isAdmin,
+                    maxLines = 1,
+                    maxFontSize = valMax,
+                    minFontSize = valMin,
+                    enabled = canEditPersonalFields,
                     capitalization = KeyboardCapitalization.Characters,
                     onActivate = { activeCell = ActiveUserCell.IfscCode },
                     onValueChange = { ifscCode = it.uppercase().take(11) },
                     onNext = { activeCell = ActiveUserCell.IfscCode.nextCell() },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
 
-            Row(modifier = Modifier.fillMaxWidth()) {
-                SheetFieldLabelCell("SECURITY CHEQUE -", labelW, height = rowH, scale = s)
+            // Combined Security Cheque (YES/NO) directly opposite Cheque No 1 & 2 on the same row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .background(Color.White),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SheetFieldLabelCell(
+                    label = "SECURITY CHEQUE -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 TapToSelectSheetDropdownCell(
                     value = securityCheque,
                     placeholder = "NO (नाही)",
                     options = FormDropdownCatalogs.securityChequeOptions,
                     height = rowH,
                     scale = s,
+                    singleLine = true,
+                    maxFontSize = pickMax,
+                    minFontSize = pickMin,
                     enabled = isAdmin,
                     onOptionSelected = { securityCheque = it },
-                    modifier = Modifier.weight(0.72f)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 )
-                SheetFieldLabelCell("CHEQUE NO -", labelW, height = rowH, scale = s)
+                SheetFieldLabelCell(
+                    label = "CHEQUE NO -",
+                    width = labelW,
+                    height = rowH,
+                    scale = s,
+                    labelMaxFontSize = lblMax,
+                    labelMinFontSize = lblMin,
+                    modifier = Modifier.fillMaxHeight()
+                )
                 Row(
                     modifier = Modifier
-                        .weight(1.28f)
-                        .height(rowH)
+                        .weight(1f)
+                        .fillMaxHeight()
                         .border((0.8f * s).coerceAtLeast(0.5f).dp, com.example.ui.components.FormSheetBorder)
                         .background(if (isAdmin) com.example.ui.components.FormSheetEditableBg else Color(0xFFF8FAFC))
-                        .padding(horizontal = sdp(6f)),
+                        .padding(horizontal = sdp(6f), vertical = sdp(3f)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(sdp(4f))
                 ) {
                     Text(
-                        text = "1)",
-                        fontSize = ssp(9.5f),
+                        text = "1",
+                        fontSize = ssp(12.2f),
                         fontWeight = FontWeight.ExtraBold,
-                        color = com.example.ui.components.FormSheetDarkText
+                        color = BrandCrimson,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = sdp(2f))
                     )
                     InlineBorderlessSheetInput(
                         isActive = activeCell == ActiveUserCell.ChequeNo1,
                         value = chequeNo1,
-                        placeholder = "Cheque 1",
+                        placeholder = "1",
                         scale = s,
-                        fontSize = ssp(10.5f),
+                        fontSize = ssp(13.0f),
                         keyboardType = KeyboardType.Number,
                         enabled = isAdmin,
                         onActivate = { activeCell = ActiveUserCell.ChequeNo1 },
@@ -1150,18 +1544,27 @@ fun UserFormSheetScreen(
                         onNext = { activeCell = ActiveUserCell.ChequeNo2 },
                         modifier = Modifier.weight(1f).testTag("uf_cheque_1_input")
                     )
+                    Box(
+                        modifier = Modifier
+                            .width((0.8f * s).coerceAtLeast(0.6f).dp)
+                            .fillMaxHeight()
+                            .background(com.example.ui.components.FormSheetBorder.copy(alpha = 0.45f))
+                    )
                     Text(
-                        text = "2)",
-                        fontSize = ssp(9.5f),
+                        text = "2",
+                        fontSize = ssp(12.2f),
                         fontWeight = FontWeight.ExtraBold,
-                        color = com.example.ui.components.FormSheetDarkText
+                        color = BrandCrimson,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = sdp(2f))
                     )
                     InlineBorderlessSheetInput(
                         isActive = activeCell == ActiveUserCell.ChequeNo2,
                         value = chequeNo2,
-                        placeholder = "Cheque 2",
+                        placeholder = "2",
                         scale = s,
-                        fontSize = ssp(10.5f),
+                        fontSize = ssp(13.0f),
                         keyboardType = KeyboardType.Number,
                         enabled = isAdmin,
                         onActivate = { activeCell = ActiveUserCell.ChequeNo2 },
@@ -1186,14 +1589,25 @@ fun UserFormSheetScreen(
                         scale = s
                     )
 
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        SheetFieldLabelCell("LOGIN ID -", labelW, height = rowH, scale = s)
+                    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                        SheetFieldLabelCell(
+                            label = "LOGIN ID -",
+                            width = labelW,
+                            height = rowH,
+                            scale = s,
+                            labelMaxFontSize = lblMax,
+                            labelMinFontSize = lblMin,
+                            modifier = Modifier.fillMaxHeight()
+                        )
                         TapToEditSheetValueCell(
                             isActive = activeCell == ActiveUserCell.LoginId,
                             value = loginId,
                             placeholder = "pravin01",
                             height = rowH,
                             scale = s,
+                            maxLines = 1,
+                            maxFontSize = valMax,
+                            minFontSize = valMin,
                             valueColor = UserFormGreen,
                             onActivate = { activeCell = ActiveUserCell.LoginId },
                             onValueChange = {
@@ -1201,61 +1615,71 @@ fun UserFormSheetScreen(
                                 loginIdManuallyEdited = true
                             },
                             onNext = { activeCell = ActiveUserCell.LoginId.nextCell() },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).fillMaxHeight()
                         )
-                        SheetFieldLabelCell("PASSWORD -", labelW, height = rowH, scale = s)
+                        SheetFieldLabelCell(
+                            label = "PASSWORD -",
+                            width = labelW,
+                            height = rowH,
+                            scale = s,
+                            labelMaxFontSize = lblMax,
+                            labelMinFontSize = lblMin,
+                            modifier = Modifier.fillMaxHeight()
+                        )
                         if (isPasswordLocked) {
-                            val revealedPassword = remember(sealedSavedPassword, showSavedPassword) {
-                                if (showSavedPassword && sealedSavedPassword.isNotBlank()) {
+                            val revealedPassword = remember(sealedSavedPassword) {
+                                if (sealedSavedPassword.isNotBlank()) {
                                     PasswordSecurity.unsealAdminViewPassword(sealedSavedPassword)
                                 } else {
                                     ""
                                 }
                             }
-                            val canRevealPassword = remember(sealedSavedPassword) {
-                                sealedSavedPassword.isNotBlank() &&
-                                    PasswordSecurity.unsealAdminViewPassword(sealedSavedPassword).isNotBlank()
-                            }
+                            val canRevealPassword = revealedPassword.isNotBlank()
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(rowH)
+                                    .heightIn(min = rowH)
+                                    .fillMaxHeight()
                                     .border((0.8f * s).coerceAtLeast(0.5f).dp, com.example.ui.components.FormSheetBorder)
                                     .background(if (canRevealPassword) Color(0xFFF0FDF4) else Color(0xFFFFFBEB))
-                                    .padding(horizontal = sdp(6f))
+                                    .then(
+                                        if (!canRevealPassword) {
+                                            Modifier.clickable {
+                                                isPasswordLocked = false
+                                                showEditablePassword = true
+                                                password = ""
+                                                activeCell = ActiveUserCell.Password
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .padding(horizontal = sdp(6f), vertical = sdp(4f))
                                     .testTag("uf_password_locked_cell"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(sdp(4f))
                             ) {
-                                Text(
+                                AutoFitSingleLineText(
                                     text = when {
-                                        showSavedPassword && revealedPassword.isNotBlank() -> revealedPassword
+                                        canRevealPassword && showSavedPassword -> revealedPassword
                                         canRevealPassword -> "••••••••"
-                                        else -> "Tap Set to view"
+                                        else -> "Tap to set"
                                     },
                                     color = if (canRevealPassword) UserFormGreen else BrandCrimson,
-                                    fontSize = ssp(10f),
+                                    maxFontSize = ssp(valMax),
+                                    minFontSize = ssp(valMin),
                                     fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("uf_saved_password_value")
+                                    modifier = Modifier.weight(1f),
+                                    textModifier = Modifier.testTag("uf_saved_password_value")
                                 )
                                 if (canRevealPassword) {
-                                    Row(
+                                    Box(
                                         modifier = Modifier
-                                            .border(
-                                                (0.8f * s).coerceAtLeast(0.5f).dp,
-                                                TargetBlue.copy(alpha = 0.45f),
-                                                RoundedCornerShape(sdp(5f))
-                                            )
-                                            .background(Color(0xFFEFF6FF), RoundedCornerShape(sdp(5f)))
+                                            .size(sdp(20f))
+                                            .clip(RoundedCornerShape(sdp(4f)))
                                             .clickable { showSavedPassword = !showSavedPassword }
-                                            .padding(horizontal = sdp(6f), vertical = sdp(3f))
                                             .testTag("uf_view_password_button"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(sdp(3f))
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = if (showSavedPassword) {
@@ -1265,54 +1689,37 @@ fun UserFormSheetScreen(
                                             },
                                             contentDescription = if (showSavedPassword) "Hide saved password" else "View saved password",
                                             tint = TargetBlue,
-                                            modifier = Modifier.size(sdp(15f))
-                                        )
-                                        Text(
-                                            text = if (showSavedPassword) "Hide" else "Show",
-                                            color = TargetBlue,
-                                            fontSize = ssp(9f),
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1
+                                            modifier = Modifier.size(sdp(14f))
                                         )
                                     }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .border(
+                                            (0.8f * s).coerceAtLeast(0.5f).dp,
+                                            TargetBlue.copy(alpha = 0.55f),
+                                            RoundedCornerShape(sdp(4f))
+                                        )
+                                        .background(Color(0xFFEFF6FF), RoundedCornerShape(sdp(4f)))
+                                        .clip(RoundedCornerShape(sdp(4f)))
+                                        .clickable {
+                                            isPasswordLocked = false
+                                            showEditablePassword = true
+                                            password = revealedPassword
+                                            activeCell = ActiveUserCell.Password
+                                        }
+                                        .padding(horizontal = sdp(5f), vertical = sdp(2.5f))
+                                        .testTag("uf_password_change_trigger"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = "Reset",
-                                        color = BrandCrimson,
-                                        fontSize = ssp(9f),
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clickable { showChangePasswordConfirm = true }
-                                            .padding(horizontal = sdp(4f), vertical = sdp(2f))
-                                            .testTag("uf_password_change_trigger")
+                                        text = if (canRevealPassword) "Change" else "Set",
+                                        color = TargetBlue,
+                                        fontSize = ssp(10.2f),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
-                                } else {
-                                    Row(
-                                        modifier = Modifier
-                                            .border(
-                                                (0.8f * s).coerceAtLeast(0.5f).dp,
-                                                BrandCrimson.copy(alpha = 0.55f),
-                                                RoundedCornerShape(sdp(5f))
-                                            )
-                                            .background(Color(0xFFFEF2F2), RoundedCornerShape(sdp(5f)))
-                                            .clickable {
-                                                isPasswordLocked = false
-                                                showSavedPassword = false
-                                                showEditablePassword = true
-                                                password = ""
-                                                activeCell = ActiveUserCell.Password
-                                            }
-                                            .padding(horizontal = sdp(7f), vertical = sdp(3f))
-                                            .testTag("uf_password_change_trigger"),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Set Password",
-                                            color = BrandCrimson,
-                                            fontSize = ssp(9f),
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1
-                                        )
-                                    }
                                 }
                             }
                         } else {
@@ -1322,6 +1729,9 @@ fun UserFormSheetScreen(
                                 placeholder = "Enter Password",
                                 height = rowH,
                                 scale = s,
+                                maxLines = 1,
+                                maxFontSize = valMax,
+                                minFontSize = valMin,
                                 visualTransformation = if (showEditablePassword) {
                                     VisualTransformation.None
                                 } else {
@@ -1333,43 +1743,63 @@ fun UserFormSheetScreen(
                                 trailingContent = {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(sdp(4f))
+                                        horizontalArrangement = Arrangement.spacedBy(sdp(3f))
                                     ) {
-                                        Icon(
-                                            imageVector = if (showEditablePassword) {
-                                                Icons.Outlined.VisibilityOff
-                                            } else {
-                                                Icons.Outlined.Visibility
-                                            },
-                                            contentDescription = if (showEditablePassword) "Hide password" else "Show password",
-                                            tint = TargetBlue,
+                                        Box(
                                             modifier = Modifier
-                                                .size(sdp(17f))
+                                                .size(sdp(20f))
+                                                .clip(RoundedCornerShape(sdp(4f)))
                                                 .clickable { showEditablePassword = !showEditablePassword }
-                                                .testTag("uf_edit_password_toggle")
-                                        )
-                                        if (password.isBlank()) {
+                                                .testTag("uf_edit_password_toggle"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Casino,
-                                                contentDescription = "Generate simple password",
+                                                imageVector = if (showEditablePassword) {
+                                                    Icons.Outlined.VisibilityOff
+                                                } else {
+                                                    Icons.Outlined.Visibility
+                                                },
+                                                contentDescription = if (showEditablePassword) "Hide password" else "Show password",
                                                 tint = TargetBlue,
+                                                modifier = Modifier.size(sdp(14f))
+                                            )
+                                        }
+                                        if (password.isBlank()) {
+                                            Box(
                                                 modifier = Modifier
-                                                    .size(sdp(17f))
+                                                    .size(sdp(20f))
+                                                    .clip(RoundedCornerShape(sdp(4f)))
                                                     .clickable {
                                                         password = PasswordSecurity.generateSimplePassword()
                                                         showEditablePassword = true
-                                                    }
-                                            )
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Casino,
+                                                    contentDescription = "Generate simple password",
+                                                    tint = TargetBlue,
+                                                    modifier = Modifier.size(sdp(14f))
+                                                )
+                                            }
                                         }
                                     }
                                 },
-                                modifier = Modifier.weight(1f).testTag("uf_password_input")
+                                modifier = Modifier.weight(1f).fillMaxHeight().testTag("uf_password_input")
                             )
                         }
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        SheetFieldLabelCell("ACCOUNT STATUS -", labelW, height = rowH, scale = s)
+                    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                        SheetFieldLabelCell(
+                            label = "ACCOUNT STATUS -",
+                            width = labelW,
+                            height = rowH,
+                            scale = s,
+                            labelMaxFontSize = lblMax,
+                            labelMinFontSize = lblMin,
+                            modifier = Modifier.fillMaxHeight()
+                        )
                         TapToSelectSheetDropdownCell(
                             value = accountStatus,
                             placeholder = "ACTIVE",
@@ -1377,17 +1807,30 @@ fun UserFormSheetScreen(
                             height = rowH,
                             valueColor = if (accountStatus == "ACTIVE") UserFormGreen else BrandCrimson,
                             scale = s,
+                            singleLine = true,
+                            maxFontSize = pickMax,
+                            minFontSize = pickMin,
                             onOptionSelected = { accountStatus = it },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).fillMaxHeight()
                         )
-                        SheetFieldLabelCell("MODULE ACCESS -", labelW, height = rowH, scale = s)
+                        SheetFieldLabelCell(
+                            label = "MODULE ACCESS -",
+                            width = labelW,
+                            height = rowH,
+                            scale = s,
+                            labelMaxFontSize = lblMax,
+                            labelMinFontSize = lblMin,
+                            modifier = Modifier.fillMaxHeight()
+                        )
                         TapToSelectMultiModuleDropdownCell(
                             selectedModuleIds = selectedModuleIds,
                             isOwnerAdmin = isOwnerAdmin,
                             height = rowH,
                             scale = s,
+                            maxFontSize = pickMax,
+                            minFontSize = pickMin,
                             onSelectionChange = { selectedModuleIds = it },
-                            modifier = Modifier.weight(1f).testTag("module_access_dropdown_trigger")
+                            modifier = Modifier.weight(1f).fillMaxHeight().testTag("module_access_dropdown_trigger")
                         )
                     }
                 }
@@ -1431,38 +1874,6 @@ fun UserFormSheetScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    if (showChangePasswordConfirm) {
-        AlertDialog(
-            onDismissRequest = { showChangePasswordConfirm = false },
-            title = { Text("Reset Saved Password?", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text(
-                    "The existing password is saved and locked so it never changes automatically. Do you want to unlock and manually reset it?"
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showChangePasswordConfirm = false
-                        isPasswordLocked = false
-                        showSavedPassword = false
-                        showEditablePassword = true
-                        password = ""
-                        activeCell = ActiveUserCell.Password
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandCrimson)
-                ) {
-                    Text("Unlock & Reset")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showChangePasswordConfirm = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }

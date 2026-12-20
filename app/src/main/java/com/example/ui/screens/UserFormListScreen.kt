@@ -71,6 +71,7 @@ import com.example.data.UserFormRecord
 import com.example.data.UserProfile
 import com.example.ui.components.BlackwormBottomBar
 import com.example.ui.components.LocalCompanyLogoPath
+import com.example.ui.components.LocalCompanyProfile
 import com.example.ui.model.BottomNavTab
 import com.example.ui.theme.BrandCrimson
 import com.example.ui.theme.LogoutRed
@@ -94,6 +95,7 @@ fun UserFormListScreen(
 ) {
     val context = LocalContext.current
     val companyLogoPath = LocalCompanyLogoPath.current
+    val companyProfile = LocalCompanyProfile.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var pendingDelete by remember { mutableStateOf<UserFormRecord?>(null) }
@@ -104,12 +106,15 @@ fun UserFormListScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp
+            ) {
                 Column(modifier = Modifier.statusBarsPadding()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .height(58.dp)
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -208,9 +213,10 @@ fun UserFormListScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .widthIn(max = 460.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 2.dp
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -279,7 +285,8 @@ fun UserFormListScreen(
                                                 UserFormPdfGenerator.generateAndSharePdf(
                                                     context = context,
                                                     record = form,
-                                                    logoPath = companyLogoPath
+                                                    logoPath = companyLogoPath,
+                                                    companyProfile = companyProfile
                                                 )
                                             } catch (e: Exception) {
                                                 snackbarHostState.showSnackbar(
@@ -355,7 +362,8 @@ private fun UserFormSummaryCard(
         onClick = onOpen,
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.5.dp
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -404,7 +412,7 @@ private fun UserFormSummaryCard(
                     shape = RoundedCornerShape(6.dp)
                 ) {
                     Text(
-                        text = record.autoCodeLabel,
+                        text = com.example.data.OperationsAccessHelper.displayEmployeeBadge(record),
                         color = BrandCrimson,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.ExtraBold,

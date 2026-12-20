@@ -52,6 +52,161 @@ service cloud.firestore {
       );
     }
 
+    function hasCompanyId(data) {
+      return 'companyId' in data &&
+             data.companyId is string &&
+             data.companyId.size() > 0 &&
+             isValidId(data.companyId);
+    }
+
+    function isOptionalCompanyIdValid(data) {
+      return !('companyId' in data) ||
+             (data.companyId is string && data.companyId.size() <= 64 && (data.companyId.size() == 0 || isValidId(data.companyId)));
+    }
+
+    function isClaimCompanyMember(companyId) {
+      return 'companyId' in request.auth.token &&
+             request.auth.token.companyId == companyId;
+    }
+
+    function isClaimCompanyOwner(companyId) {
+      return isClaimCompanyMember(companyId) &&
+             'isAdmin' in request.auth.token &&
+             request.auth.token.isAdmin == true;
+    }
+
+    function isClaimAssignedUser(companyId, appUserId) {
+      return isClaimCompanyMember(companyId) &&
+             appUserId is string &&
+             appUserId.size() > 0 &&
+             'userId' in request.auth.token &&
+             request.auth.token.userId == appUserId;
+    }
+
+    function isDirectCompanyOwner(companyId) {
+      return exists(/databases/$(database)/documents/company_accounts/$(companyId)) && (
+        get(/databases/$(database)/documents/company_accounts/$(companyId)).data.ownerUid == request.auth.uid ||
+        (hasVerifiedEmail() &&
+         get(/databases/$(database)/documents/company_accounts/$(companyId)).data.ownerEmail == request.auth.token.email)
+      );
+    }
+
+    function hasActiveDeviceLink(companyId) {
+      return exists(/databases/$(database)/documents/company_device_links/$(companyId + '_' + request.auth.uid)) &&
+             hasActiveDeviceLinkTarget(
+               companyId,
+               get(/databases/$(database)/documents/company_device_links/$(companyId + '_' + request.auth.uid)).data
+             );
+    }
+
+    function hasActiveDeviceLinkTarget(companyId, link) {
+      return link.deviceUid == request.auth.uid &&
+             link.companyId == companyId &&
+             link.indexId is string && link.indexId.size() > 0 &&
+             exists(/databases/$(database)/documents/cloud_login_index/$(link.indexId)) &&
+             matchesActiveIndex(companyId, link, get(/databases/$(database)/documents/cloud_login_index/$(link.indexId)).data);
+    }
+
+    function matchesActiveIndex(companyId, link, idx) {
+      return idx.companyId == companyId &&
+             idx.deleted == false &&
+             idx.accountStatus == 'ACTIVE' &&
+             idx.recordType == link.recordType &&
+             idx.appUserId == link.appUserId &&
+             idx.accessDigest is string &&
+             idx.accessDigest.size() == 64 &&
+             link.accessDigestSnapshot == idx.accessDigest;
+    }
+
+    function isLinkedCompanyOwner(companyId) {
+      return hasActiveDeviceLink(companyId) &&
+             get(/databases/$(database)/documents/company_device_links/$(companyId + '_' + request.auth.uid)).data.recordType == 'OWNER';
+    }
+
+    function isCompanyOwner(companyId) {
+      return isSignedIn() &&
+             isValidId(companyId) && (
+               isClaimCompanyOwner(companyId) ||
+               isDirectCompanyOwner(companyId) ||
+               isLinkedCompanyOwner(companyId)
+             );
+    }
+
+    function isCompanyMember(companyId) {
+      return isSignedIn() &&
+             isValidId(companyId) && (
+               isClaimCompanyMember(companyId) ||
+               hasActiveDeviceLink(companyId) ||
+               (hasVerifiedEmail() &&
+                exists(/databases/$(database)/documents/company_accounts/$(companyId)) &&
+                'memberEmails' in get(/databases/$(database)/documents/company_accounts/$(companyId)).data &&
+                request.auth.token.email in get(/databases/$(database)/documents/company_accounts/$(companyId)).data.memberEmails)
+             );
+    }
+
+    function isLinkedAssignedRecord(data) {
+      return hasCompanyId(data) &&
+             'appUserId' in data &&
+             data.appUserId is string &&
+             data.appUserId.size() > 0 && (
+               isClaimAssignedUser(data.companyId, data.appUserId) ||
+               (hasActiveDeviceLink(data.companyId) &&
+                get(/databases/$(database)/documents/company_device_links/$(data.companyId + '_' + request.auth.uid)).data.appUserId == data.appUserId)
+             );
+    }
+
+    function isLinkedCompanyAsm(companyId) {
+      return hasActiveDeviceLink(companyId) &&
+             get(/databases/$(database)/documents/cloud_login_index/$(
+               get(/databases/$(database)/documents/company_device_links/$(companyId + '_' + request.auth.uid)).data.indexId
+             )).data.designation in ['ASM', 'Area Sales Manager', 'Area Sales Manager (ASM)', 'asm'];
+    }
+
+    function isLinkedCompanyDispatch(companyId) {
+      return hasActiveDeviceLink(companyId) &&
+             get(/databases/$(database)/documents/cloud_login_index/$(
+               get(/databases/$(database)/documents/company_device_links/$(companyId + '_' + request.auth.uid)).data.indexId
+             )).data.designation.lower().matches('.*(dispatch|godown|factory|warehouse|logistics).*');
+    }
+
+    function canActAsReviewerForData(data) {
+      return hasCompanyId(data)
+        ? (isCompanyOwner(data.companyId) || isLinkedCompanyAsm(data.companyId))
+        : isAdmin();
+    }
+
+    function canActAsDispatchForData(data) {
+      return hasCompanyId(data)
+        ? (isCompanyOwner(data.companyId) || isLinkedCompanyDispatch(data.companyId))
+        : isAdmin();
+    }
+
+    function canActAsAdminForData(data) {
+      return hasCompanyId(data)
+        ? isCompanyOwner(data.companyId)
+        : isAdmin();
+    }
+
+    function canReadCompanyRecord(data) {
+      return isSignedIn() && (
+        hasCompanyId(data)
+          ? (isLinkedAssignedRecord(data) ||
+             isCompanyOwner(data.companyId) ||
+             ((data.ownerUid == request.auth.uid || isAssignedEmployee(data)) && isCompanyMember(data.companyId)))
+          : (data.ownerUid == request.auth.uid || isAssignedEmployee(data) || isAdmin())
+      );
+    }
+
+    function canCreateCompanyRecord(data) {
+      return isSignedIn() &&
+             isOptionalCompanyIdValid(data) && (
+               hasCompanyId(data)
+                 ? (isCompanyOwner(data.companyId) ||
+                    (isCompanyMember(data.companyId) && data.ownerUid == request.auth.uid))
+                 : (isAdmin() || data.ownerUid == request.auth.uid)
+             );
+    }
+
     function hasValidCreateTimestamps() {
       return incoming().createdAt is timestamp &&
              incoming().createdAt <= request.time &&
@@ -89,8 +244,34 @@ service cloud.firestore {
              (data.months.size() == 0 || data.months[0] is map);
     }
 
+    function isValidCompanyAccount(data) {
+      return data.companyId is string && isValidId(data.companyId) && data.companyId.size() <= 64 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.ownerEmail is string && data.ownerEmail.size() <= 128 &&
+             data.ownerFullName is string && data.ownerFullName.size() >= 1 && data.ownerFullName.size() <= 100 &&
+             data.ownerMobile is string && data.ownerMobile.size() <= 20 &&
+             data.ownerDob is string && data.ownerDob.size() <= 24 &&
+             data.ownerLoginId is string && data.ownerLoginId.size() >= 1 && data.ownerLoginId.size() <= 60 &&
+             data.ownerPasswordHash is string && data.ownerPasswordHash.size() >= 10 && data.ownerPasswordHash.size() <= 256 &&
+             data.ownerSealedPassword is string && data.ownerSealedPassword.size() <= 1024 &&
+             data.ownerRole is string && data.ownerRole.size() <= 60 &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
+             data.tagline is string && data.tagline.size() <= 160 &&
+             data.cinNumber is string && data.cinNumber.size() <= 40 &&
+             data.gstNumber is string && data.gstNumber.size() <= 32 &&
+             data.address is string && data.address.size() <= 300 &&
+             data.companyEmail is string && data.companyEmail.size() <= 128 &&
+             data.companyMobile is string && data.companyMobile.size() <= 24 &&
+             data.customerCareNumber is string && data.customerCareNumber.size() <= 24 &&
+             data.logoBase64 is string && data.logoBase64.size() <= 250000 &&
+             data.memberEmails is list && data.memberEmails.size() <= 200 &&
+             data.autoBackupEnabled is bool &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis > 0;
+    }
+
     function isValidSyncEnvelope(data) {
       return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isOptionalCompanyIdValid(data) &&
              data.appUserId is string && data.appUserId.size() <= 128 &&
              (!('assignedEmail' in data) || (data.assignedEmail is string && data.assignedEmail.size() <= 128)) &&
              data.recordTitle is string && data.recordTitle.size() >= 1 && data.recordTitle.size() <= 200 &&
@@ -102,6 +283,7 @@ service cloud.firestore {
 
     function isValidPriceListItem(data) {
       return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isOptionalCompanyIdValid(data) &&
              data.appUserId is string && data.appUserId.size() <= 128 &&
              data.sharedWithTeam is bool &&
              data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
@@ -118,6 +300,7 @@ service cloud.firestore {
 
     function isValidOutstandingItem(data) {
       return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isOptionalCompanyIdValid(data) &&
              data.appUserId is string && data.appUserId.size() <= 128 &&
              (!('assignedEmail' in data) || (data.assignedEmail is string && data.assignedEmail.size() <= 128)) &&
              data.dealerName is string && data.dealerName.size() >= 1 && data.dealerName.size() <= 200 &&
@@ -132,6 +315,7 @@ service cloud.firestore {
 
     function isValidSyncConflict(data) {
       return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isOptionalCompanyIdValid(data) &&
              data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 40 &&
              data.recordId is string && data.recordId.size() >= 1 && data.recordId.size() <= 128 &&
              data.recordTitle is string && data.recordTitle.size() >= 1 && data.recordTitle.size() <= 200 &&
@@ -168,6 +352,7 @@ service cloud.firestore {
 
     function isValidCloudBackupSnapshot(data) {
       return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isOptionalCompanyIdValid(data) &&
              data.compressionAlgo in ['GZIP_BASE64'] &&
              data.sha256Checksum is string && data.sha256Checksum.size() >= 16 && data.sha256Checksum.size() <= 128 &&
              data.rawBytes is int && data.rawBytes >= 0 && data.rawBytes <= 20000000 &&
@@ -181,6 +366,7 @@ service cloud.firestore {
 
     function isValidTeamNotice(data) {
       return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isOptionalCompanyIdValid(data) &&
              data.recipientScope in ['ADMIN', 'USER', 'ALL'] &&
              (!('assignedEmail' in data) || (data.assignedEmail is string && data.assignedEmail.size() <= 128)) &&
              data.targetUserId is string && data.targetUserId.size() <= 128 &&
@@ -191,12 +377,238 @@ service cloud.firestore {
              data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
              data.actorRole is string && data.actorRole.size() <= 60 &&
              data.actorIsAdmin is bool &&
-             data.clientCreatedAtMillis is int && data.clientCreatedAtMillis > 0;
+             data.clientCreatedAtMillis is int && data.clientCreatedAtMillis > 0 &&
+             (!('isRead' in data) || data.isRead is bool) &&
+             (!('readAtMillis' in data) || (data.readAtMillis is int && data.readAtMillis >= 0));
     }
 
     match /admins/{adminUid} {
       allow get: if isOwner(adminUid) && isValidId(adminUid);
       allow list, write: if false;
+    }
+
+    function isValidCloudLoginIndex(data) {
+      return data.indexId is string && isValidId(data.indexId) &&
+             data.companyId is string && isValidId(data.companyId) && data.companyId.size() <= 64 &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.recordType in ['OWNER', 'EMPLOYEE'] &&
+             data.appUserId is string && data.appUserId.size() <= 128 &&
+             data.loginIdLower is string && data.loginIdLower.size() >= 1 && data.loginIdLower.size() <= 60 &&
+             data.empCodeLower is string && data.empCodeLower.size() <= 60 &&
+             data.autoCodeLower is string && data.autoCodeLower.size() <= 60 &&
+             data.emailLower is string && data.emailLower.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             data.designation is string && data.designation.size() <= 60 &&
+             data.passwordHash is string && data.passwordHash.size() >= 10 && data.passwordHash.size() <= 256 &&
+             data.accessDigest is string && data.accessDigest.size() == 64 && data.accessDigest.matches('^[a-f0-9]{64}$') &&
+             data.accountStatus is string && data.accountStatus.size() >= 1 && data.accountStatus.size() <= 32 &&
+             data.deleted is bool &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis > 0;
+    }
+
+    function isValidDeviceLinkFields(linkId, data) {
+      return data.linkId == linkId &&
+             isValidId(data.companyId) && data.companyId.size() <= 64 &&
+             data.deviceUid == request.auth.uid &&
+             linkId == data.companyId + '_' + request.auth.uid &&
+             isValidId(data.indexId) &&
+             data.recordType in ['OWNER', 'EMPLOYEE'] &&
+             data.appUserId is string && data.appUserId.size() <= 128 &&
+             data.accessSecret is string && data.accessSecret.size() == 64 &&
+             data.accessDigestSnapshot is string && data.accessDigestSnapshot.size() == 64 &&
+             data.clientUpdatedAtMillis is int && data.clientUpdatedAtMillis > 0;
+    }
+
+    function hasValidDeviceLinkProof(data) {
+      return exists(/databases/$(database)/documents/cloud_login_index/$(data.indexId)) &&
+             matchesDeviceLinkProofIndex(
+               data,
+               get(/databases/$(database)/documents/cloud_login_index/$(data.indexId)).data
+             );
+    }
+
+    function matchesDeviceLinkProofIndex(data, idx) {
+      return idx.deleted == false &&
+             idx.accountStatus == 'ACTIVE' &&
+             idx.companyId == data.companyId &&
+             idx.recordType == data.recordType &&
+             idx.appUserId == data.appUserId &&
+             idx.accessDigest is string &&
+             idx.accessDigest.size() == 64 &&
+             data.accessDigestSnapshot == idx.accessDigest &&
+             hashing.sha256(data.accessSecret.toUtf8()).toHexString().lower() == idx.accessDigest;
+    }
+
+    // Server-side Cloud Functions (Admin SDK) private credential vault: never accessible from clients
+    match /auth_credentials/{credId} {
+      allow read, write: if false;
+    }
+
+    // Company employee directory provisioned via Cloud Functions (Admin SDK); isolated per companyId
+    match /company_users/{companyId}/members/{userId} {
+      allow get: if isSignedIn() && isValidId(companyId) && isValidId(userId) && (
+        isCompanyOwner(companyId) ||
+        isClaimAssignedUser(companyId, userId)
+      );
+      allow list: if isSignedIn() && isValidId(companyId) && isCompanyOwner(companyId);
+      allow create, update, delete: if false;
+    }
+
+    match /company_accounts/{companyId} {
+      allow get: if isSignedIn() && isValidId(companyId) && (
+        resource == null ||
+        existing().ownerUid == request.auth.uid ||
+        isClaimCompanyMember(companyId) ||
+        hasActiveDeviceLink(companyId) ||
+        (hasVerifiedEmail() && (
+          existing().ownerEmail == request.auth.token.email ||
+          ('memberEmails' in existing() && request.auth.token.email in existing().memberEmails)
+        ))
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        isClaimCompanyMember(resource.data.companyId) ||
+        hasActiveDeviceLink(resource.data.companyId) ||
+        (hasVerifiedEmail() && (
+          resource.data.ownerEmail == request.auth.token.email ||
+          ('memberEmails' in resource.data && request.auth.token.email in resource.data.memberEmails)
+        ))
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(companyId) &&
+                       incoming().companyId == companyId &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'companyId', 'ownerUid', 'ownerEmail', 'ownerFullName', 'ownerMobile', 'ownerDob',
+                         'ownerLoginId', 'ownerPasswordHash', 'ownerSealedPassword', 'ownerRole',
+                         'companyName', 'tagline', 'cinNumber', 'gstNumber', 'address',
+                         'companyEmail', 'companyMobile', 'customerCareNumber', 'logoBase64',
+                         'memberEmails', 'autoBackupEnabled', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'companyId', 'ownerUid', 'ownerEmail', 'ownerFullName', 'ownerMobile', 'ownerDob',
+                         'ownerLoginId', 'ownerPasswordHash', 'ownerSealedPassword', 'ownerRole',
+                         'companyName', 'tagline', 'cinNumber', 'gstNumber', 'address',
+                         'companyEmail', 'companyMobile', 'customerCareNumber', 'logoBase64',
+                         'memberEmails', 'autoBackupEnabled', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       isValidCompanyAccount(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(companyId) &&
+                       isCompanyOwner(companyId) &&
+                       incoming().companyId == existing().companyId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       hasValidUpdateTimestamps() &&
+                       isValidCompanyAccount(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'ownerEmail', 'ownerFullName', 'ownerMobile', 'ownerDob',
+                         'ownerLoginId', 'ownerPasswordHash', 'ownerSealedPassword', 'ownerRole',
+                         'companyName', 'tagline', 'cinNumber', 'gstNumber', 'address',
+                         'companyEmail', 'companyMobile', 'customerCareNumber', 'logoBase64',
+                         'memberEmails', 'autoBackupEnabled', 'clientUpdatedAtMillis', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(companyId) &&
+                       isCompanyOwner(companyId);
+    }
+
+    match /cloud_login_index/{indexId} {
+      allow get: if isSignedIn() && isValidId(indexId);
+
+      allow list: if isSignedIn() && (
+        (request.query.limit != null && request.query.limit <= 20) ||
+        resource.data.ownerUid == request.auth.uid ||
+        isCompanyOwner(resource.data.companyId)
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(indexId) &&
+                       incoming().indexId == indexId &&
+                       isCompanyOwner(incoming().companyId) &&
+                       incoming().keys().hasAll([
+                         'indexId', 'companyId', 'companyName', 'ownerUid', 'recordType', 'appUserId',
+                         'loginIdLower', 'empCodeLower', 'autoCodeLower', 'emailLower', 'fullName',
+                         'designation', 'passwordHash', 'accessDigest', 'accountStatus', 'deleted',
+                         'clientUpdatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'indexId', 'companyId', 'companyName', 'ownerUid', 'recordType', 'appUserId',
+                         'loginIdLower', 'empCodeLower', 'autoCodeLower', 'emailLower', 'fullName',
+                         'designation', 'passwordHash', 'accessDigest', 'accountStatus', 'deleted',
+                         'clientUpdatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       isValidCloudLoginIndex(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(indexId) &&
+                       isCompanyOwner(existing().companyId) &&
+                       incoming().indexId == existing().indexId &&
+                       incoming().companyId == existing().companyId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       hasValidUpdateTimestamps() &&
+                       isValidCloudLoginIndex(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'companyName', 'recordType', 'appUserId', 'loginIdLower', 'empCodeLower', 'autoCodeLower',
+                         'emailLower', 'fullName', 'designation', 'passwordHash', 'accessDigest',
+                         'accountStatus', 'deleted', 'clientUpdatedAtMillis', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(indexId) &&
+                       (isCompanyOwner(existing().companyId) || existing().ownerUid == request.auth.uid);
+    }
+
+    match /company_device_links/{linkId} {
+      allow get: if isSignedIn() && isValidId(linkId) && (
+        resource == null ||
+        existing().deviceUid == request.auth.uid ||
+        isCompanyOwner(existing().companyId)
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.deviceUid == request.auth.uid ||
+        isCompanyOwner(resource.data.companyId)
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(linkId) &&
+                       incoming().keys().hasAll([
+                         'linkId', 'companyId', 'deviceUid', 'indexId', 'recordType', 'appUserId',
+                         'accessSecret', 'accessDigestSnapshot', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'linkId', 'companyId', 'deviceUid', 'indexId', 'recordType', 'appUserId',
+                         'accessSecret', 'accessDigestSnapshot', 'clientUpdatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       isValidDeviceLinkFields(linkId, incoming()) &&
+                       hasValidDeviceLinkProof(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(linkId) &&
+                       existing().deviceUid == request.auth.uid &&
+                       incoming().linkId == existing().linkId &&
+                       incoming().companyId == existing().companyId &&
+                       incoming().deviceUid == existing().deviceUid &&
+                       hasValidUpdateTimestamps() &&
+                       isValidDeviceLinkFields(linkId, incoming()) &&
+                       hasValidDeviceLinkProof(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'indexId', 'recordType', 'appUserId', 'accessSecret',
+                         'accessDigestSnapshot', 'clientUpdatedAtMillis', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(linkId) && (
+        existing().deviceUid == request.auth.uid ||
+        isCompanyOwner(existing().companyId)
+      );
     }
 
     match /users/{userId} {
@@ -256,69 +668,107 @@ service cloud.firestore {
     }
 
     match /{syncCol}/{recordId} {
-      allow get: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
+      allow get: if syncCol in [
+                      'sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets',
+                      'sync_traveling_sheets', 'sync_collections', 'sync_daily_punches',
+                      'sync_location_pins', 'sync_expenses', 'sync_orders'
+                    ] &&
                     isSignedIn() &&
-                    isValidId(recordId) &&
-                    (isAdmin() || existing().ownerUid == request.auth.uid || isAssignedEmployee(existing()));
+                    isValidId(recordId) && (
+                      resource == null ||
+                      canReadCompanyRecord(existing()) ||
+                      (syncCol in ['sync_daily_punches', 'sync_location_pins', 'sync_expenses', 'sync_orders'] && canActAsReviewerForData(existing())) ||
+                      (syncCol == 'sync_orders' && canActAsDispatchForData(existing()))
+                    );
 
-      allow list: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
-                     isSignedIn() &&
-                     (isAdmin() || resource.data.ownerUid == request.auth.uid || isAssignedEmployee(resource.data));
+      allow list: if syncCol in [
+                       'sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets',
+                       'sync_traveling_sheets', 'sync_collections', 'sync_daily_punches',
+                       'sync_location_pins', 'sync_expenses', 'sync_orders'
+                     ] && (
+                       canReadCompanyRecord(resource.data) ||
+                       (syncCol in ['sync_daily_punches', 'sync_location_pins', 'sync_expenses', 'sync_orders'] && canActAsReviewerForData(resource.data)) ||
+                       (syncCol == 'sync_orders' && canActAsDispatchForData(resource.data))
+                     );
 
-      allow create: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
-                       isSignedIn() &&
+      allow create: if syncCol in [
+                         'sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets',
+                         'sync_traveling_sheets', 'sync_collections', 'sync_daily_punches',
+                         'sync_location_pins', 'sync_expenses', 'sync_orders'
+                       ] &&
                        isValidId(recordId) &&
-                       (isAdmin() || incoming().ownerUid == request.auth.uid) &&
+                       canCreateCompanyRecord(incoming()) &&
                        incoming().keys().hasAll([
                          'ownerUid', 'appUserId', 'recordTitle', 'updatedByName',
                          'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'ownerUid', 'appUserId', 'assignedEmail', 'recordTitle', 'updatedByName',
+                         'ownerUid', 'companyId', 'appUserId', 'assignedEmail', 'recordTitle', 'updatedByName',
                          'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'createdAt', 'updatedAt'
                        ]) &&
                        hasValidCreateTimestamps() &&
                        isValidSyncEnvelope(incoming());
 
-      allow update: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
+      allow update: if syncCol in [
+                         'sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets',
+                         'sync_traveling_sheets', 'sync_collections', 'sync_daily_punches',
+                         'sync_location_pins', 'sync_expenses', 'sync_orders'
+                       ] &&
                        isSignedIn() &&
                        isValidId(recordId) &&
-                       (isAdmin() || existing().ownerUid == request.auth.uid || isAssignedEmployee(existing())) &&
                        incoming().ownerUid == existing().ownerUid &&
+                       (!('companyId' in existing()) || incoming().companyId == existing().companyId) &&
                        hasValidUpdateTimestamps() &&
-                       isValidSyncEnvelope(incoming()) &&
-                       (isAdmin()
-                         ? incoming().diff(existing()).affectedKeys().hasOnly([
-                             'appUserId', 'assignedEmail', 'recordTitle', 'updatedByName',
-                             'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'updatedAt'
-                           ])
-                         : incoming().diff(existing()).affectedKeys().hasOnly([
-                             'appUserId', 'recordTitle', 'updatedByName',
-                             'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'updatedAt'
-                           ]));
+                       isValidSyncEnvelope(incoming()) && (
+                         (canActAsAdminForData(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'companyId', 'appUserId', 'assignedEmail', 'recordTitle', 'updatedByName',
+                            'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'updatedAt'
+                          ])) ||
+                         ((canReadCompanyRecord(existing()) ||
+                           (syncCol in ['sync_daily_punches', 'sync_expenses', 'sync_orders'] && canActAsReviewerForData(existing())) ||
+                           (syncCol == 'sync_orders' && canActAsDispatchForData(existing()))) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'appUserId', 'recordTitle', 'updatedByName',
+                            'clientUpdatedAtMillis', 'deleted', 'payloadJson', 'updatedAt'
+                          ]))
+                       );
 
-      allow delete: if syncCol in ['sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets', 'sync_traveling_sheets'] &&
-                       isAdmin() &&
-                       isValidId(recordId);
+      allow delete: if syncCol in [
+                         'sync_user_forms', 'sync_dealer_forms', 'sync_target_sheets',
+                         'sync_traveling_sheets', 'sync_collections', 'sync_daily_punches',
+                         'sync_location_pins', 'sync_expenses', 'sync_orders'
+                       ] &&
+                       isSignedIn() &&
+                       isValidId(recordId) &&
+                       (canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid);
     }
 
     match /price_list_items/{itemId} {
-      allow get: if isSignedIn() && isValidId(itemId) &&
-                    (isAdmin() || existing().ownerUid == request.auth.uid || existing().sharedWithTeam == true);
+      allow get: if isSignedIn() && isValidId(itemId) && (
+        resource == null ||
+        existing().ownerUid == request.auth.uid ||
+        (hasCompanyId(existing())
+          ? (isCompanyOwner(existing().companyId) || (existing().sharedWithTeam == true && isCompanyMember(existing().companyId)))
+          : (isAdmin() || existing().sharedWithTeam == true))
+      );
 
-      allow list: if isSignedIn() &&
-                     (isAdmin() || resource.data.ownerUid == request.auth.uid || resource.data.sharedWithTeam == true);
+      allow list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        (hasCompanyId(resource.data)
+          ? (isCompanyOwner(resource.data.companyId) || (resource.data.sharedWithTeam == true && isCompanyMember(resource.data.companyId)))
+          : (isAdmin() || resource.data.sharedWithTeam == true))
+      );
 
-      allow create: if isSignedIn() &&
-                       isValidId(itemId) &&
-                       (isAdmin() || incoming().ownerUid == request.auth.uid) &&
+      allow create: if isValidId(itemId) &&
+                       canCreateCompanyRecord(incoming()) &&
                        incoming().keys().hasAll([
                          'ownerUid', 'appUserId', 'sharedWithTeam', 'productName', 'packSize',
                          'mrp', 'dealerRate', 'gstPercent', 'category', 'notes',
                          'updatedByName', 'clientUpdatedAtMillis', 'deleted', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'ownerUid', 'appUserId', 'sharedWithTeam', 'productName', 'packSize',
+                         'ownerUid', 'companyId', 'appUserId', 'sharedWithTeam', 'productName', 'packSize',
                          'mrp', 'dealerRate', 'gstPercent', 'category', 'notes',
                          'updatedByName', 'clientUpdatedAtMillis', 'deleted', 'createdAt', 'updatedAt'
                        ]) &&
@@ -327,36 +777,36 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(itemId) &&
-                       (isAdmin() || existing().ownerUid == request.auth.uid) &&
+                       (canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid) &&
                        incoming().ownerUid == existing().ownerUid &&
+                       (!('companyId' in existing()) || incoming().companyId == existing().companyId) &&
                        hasValidUpdateTimestamps() &&
                        isValidPriceListItem(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'appUserId', 'sharedWithTeam', 'productName', 'packSize',
+                         'companyId', 'appUserId', 'sharedWithTeam', 'productName', 'packSize',
                          'mrp', 'dealerRate', 'gstPercent', 'category', 'notes',
                          'updatedByName', 'clientUpdatedAtMillis', 'deleted', 'updatedAt'
                        ]);
 
-      allow delete: if isAdmin() && isValidId(itemId);
+      allow delete: if isSignedIn() &&
+                       isValidId(itemId) &&
+                       (canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid);
     }
 
     match /outstanding_items/{itemId} {
-      allow get: if isSignedIn() && isValidId(itemId) &&
-                    (isAdmin() || existing().ownerUid == request.auth.uid || isAssignedEmployee(existing()));
+      allow get: if isSignedIn() && isValidId(itemId) && (resource == null || canReadCompanyRecord(existing()));
 
-      allow list: if isSignedIn() &&
-                     (isAdmin() || resource.data.ownerUid == request.auth.uid || isAssignedEmployee(resource.data));
+      allow list: if canReadCompanyRecord(resource.data);
 
-      allow create: if isSignedIn() &&
-                       isValidId(itemId) &&
-                       (isAdmin() || incoming().ownerUid == request.auth.uid) &&
+      allow create: if isValidId(itemId) &&
+                       canCreateCompanyRecord(incoming()) &&
                        incoming().keys().hasAll([
                          'ownerUid', 'appUserId', 'dealerName', 'mobileNumber', 'outstandingAmount',
                          'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
                          'deleted', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'ownerUid', 'appUserId', 'assignedEmail', 'dealerName', 'mobileNumber', 'outstandingAmount',
+                         'ownerUid', 'companyId', 'appUserId', 'assignedEmail', 'dealerName', 'mobileNumber', 'outstandingAmount',
                          'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
                          'deleted', 'createdAt', 'updatedAt'
                        ]) &&
@@ -365,35 +815,38 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(itemId) &&
-                       (isAdmin() || existing().ownerUid == request.auth.uid || isAssignedEmployee(existing())) &&
                        incoming().ownerUid == existing().ownerUid &&
+                       (!('companyId' in existing()) || incoming().companyId == existing().companyId) &&
                        hasValidUpdateTimestamps() &&
-                       isValidOutstandingItem(incoming()) &&
-                       (isAdmin()
-                         ? incoming().diff(existing()).affectedKeys().hasOnly([
-                             'appUserId', 'assignedEmail', 'dealerName', 'mobileNumber', 'outstandingAmount',
-                             'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
-                             'deleted', 'updatedAt'
-                           ])
-                         : incoming().diff(existing()).affectedKeys().hasOnly([
-                             'appUserId', 'dealerName', 'mobileNumber', 'outstandingAmount',
-                             'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
-                             'deleted', 'updatedAt'
-                           ]));
+                       isValidOutstandingItem(incoming()) && (
+                         (canActAsAdminForData(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'companyId', 'appUserId', 'assignedEmail', 'dealerName', 'mobileNumber', 'outstandingAmount',
+                            'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
+                            'deleted', 'updatedAt'
+                          ])) ||
+                         (canReadCompanyRecord(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'appUserId', 'dealerName', 'mobileNumber', 'outstandingAmount',
+                            'needsReview', 'reviewNote', 'updatedByName', 'clientUpdatedAtMillis',
+                            'deleted', 'updatedAt'
+                          ]))
+                       );
 
-      allow delete: if isAdmin() && isValidId(itemId);
+      allow delete: if isSignedIn() &&
+                       isValidId(itemId) &&
+                       (canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid);
     }
 
     match /sync_conflicts/{conflictId} {
       allow get: if isSignedIn() && isValidId(conflictId) &&
-                    (isAdmin() || existing().ownerUid == request.auth.uid);
+                    (resource == null || canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid);
 
       allow list: if isSignedIn() &&
-                     (isAdmin() || resource.data.ownerUid == request.auth.uid);
+                     (canActAsAdminForData(resource.data) || resource.data.ownerUid == request.auth.uid);
 
-      allow create: if isSignedIn() &&
-                       isValidId(conflictId) &&
-                       (isAdmin() || incoming().ownerUid == request.auth.uid) &&
+      allow create: if isValidId(conflictId) &&
+                       canCreateCompanyRecord(incoming()) &&
                        incoming().keys().hasAll([
                          'ownerUid', 'entityType', 'recordId', 'recordTitle', 'localUserName',
                          'localUpdatedAtMillis', 'remoteUpdatedAtMillis', 'localSummary', 'remoteSummary',
@@ -401,7 +854,7 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'ownerUid', 'entityType', 'recordId', 'recordTitle', 'localUserName',
+                         'ownerUid', 'companyId', 'entityType', 'recordId', 'recordTitle', 'localUserName',
                          'localUpdatedAtMillis', 'remoteUpdatedAtMillis', 'localSummary', 'remoteSummary',
                          'localPayloadJson', 'remotePayloadJson', 'status', 'resolvedByName',
                          'createdAt', 'updatedAt'
@@ -409,7 +862,8 @@ service cloud.firestore {
                        hasValidCreateTimestamps() &&
                        isValidSyncConflict(incoming());
 
-      allow update: if isAdmin() &&
+      allow update: if isSignedIn() &&
+                       canActAsAdminForData(existing()) &&
                        isValidId(conflictId) &&
                        incoming().ownerUid == existing().ownerUid &&
                        hasValidUpdateTimestamps() &&
@@ -418,7 +872,9 @@ service cloud.firestore {
                          'status', 'resolvedByName', 'updatedAt'
                        ]);
 
-      allow delete: if isAdmin() && isValidId(conflictId);
+      allow delete: if isSignedIn() &&
+                       isValidId(conflictId) &&
+                       (canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid);
     }
 
     match /app_config/{configId} {
@@ -456,27 +912,39 @@ service cloud.firestore {
     }
 
     match /cloud_backup_snapshots/{snapshotId} {
-      allow get: if isAdmin() && isValidId(snapshotId);
-      allow list: if isAdmin();
+      allow get: if isSignedIn() && isValidId(snapshotId) && (
+        resource == null ||
+        (hasCompanyId(existing())
+          ? (isCompanyOwner(existing().companyId) || existing().ownerUid == request.auth.uid)
+          : isAdmin())
+      );
+      allow list: if isSignedIn() && (
+        hasCompanyId(resource.data)
+          ? (isCompanyOwner(resource.data.companyId) || resource.data.ownerUid == request.auth.uid)
+          : isAdmin()
+      );
 
-      allow create: if isAdmin() &&
+      allow create: if isSignedIn() &&
                        isValidId(snapshotId) &&
                        incoming().ownerUid == request.auth.uid &&
+                       isOptionalCompanyIdValid(incoming()) &&
+                       (hasCompanyId(incoming()) ? isCompanyOwner(incoming().companyId) : isAdmin()) &&
                        incoming().keys().hasAll([
                          'ownerUid', 'compressionAlgo', 'sha256Checksum', 'rawBytes',
                          'compressedBytes', 'recordCount', 'summaryLabel', 'createdByName',
                          'clientUpdatedAtMillis', 'compressedPayloadBase64', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'ownerUid', 'compressionAlgo', 'sha256Checksum', 'rawBytes',
+                         'ownerUid', 'companyId', 'compressionAlgo', 'sha256Checksum', 'rawBytes',
                          'compressedBytes', 'recordCount', 'summaryLabel', 'createdByName',
                          'clientUpdatedAtMillis', 'compressedPayloadBase64', 'createdAt', 'updatedAt'
                        ]) &&
                        hasValidCreateTimestamps() &&
                        isValidCloudBackupSnapshot(incoming());
 
-      allow update: if isAdmin() &&
+      allow update: if isSignedIn() &&
                        isValidId(snapshotId) &&
+                       (hasCompanyId(existing()) ? isCompanyOwner(existing().companyId) : isAdmin()) &&
                        incoming().ownerUid == existing().ownerUid &&
                        hasValidUpdateTimestamps() &&
                        isValidCloudBackupSnapshot(incoming()) &&
@@ -486,41 +954,190 @@ service cloud.firestore {
                          'compressedPayloadBase64', 'updatedAt'
                        ]);
 
-      allow delete: if isAdmin() && isValidId(snapshotId);
+      allow delete: if isSignedIn() &&
+                       isValidId(snapshotId) &&
+                       (canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid);
     }
 
     match /team_notices/{noticeId} {
       allow get: if isSignedIn() && isValidId(noticeId) && (
-        isAdmin() ||
-        existing().recipientScope == 'ALL' ||
+        resource == null ||
         existing().ownerUid == request.auth.uid ||
-        (existing().recipientScope == 'USER' && isAssignedEmployee(existing()))
+        (hasCompanyId(existing())
+          ? (isCompanyOwner(existing().companyId) ||
+             (existing().recipientScope == 'ALL' && isCompanyMember(existing().companyId)) ||
+             (existing().recipientScope == 'USER' && (
+               isAssignedEmployee(existing()) ||
+               isClaimAssignedUser(existing().companyId, existing().targetUserId) ||
+               (hasActiveDeviceLink(existing().companyId) &&
+                get(/databases/$(database)/documents/company_device_links/$(existing().companyId + '_' + request.auth.uid)).data.appUserId == existing().targetUserId)
+             )))
+          : (isAdmin() ||
+             existing().recipientScope == 'ALL' ||
+             (existing().recipientScope == 'USER' && isAssignedEmployee(existing()))))
       );
 
       allow list: if isSignedIn() && (
-        isAdmin() ||
-        resource.data.recipientScope == 'ALL' ||
         resource.data.ownerUid == request.auth.uid ||
-        (resource.data.recipientScope == 'USER' && isAssignedEmployee(resource.data))
+        (hasCompanyId(resource.data)
+          ? (isCompanyOwner(resource.data.companyId) ||
+             (resource.data.recipientScope == 'ALL' && isCompanyMember(resource.data.companyId)) ||
+             (resource.data.recipientScope == 'USER' && (
+               isAssignedEmployee(resource.data) ||
+               isClaimAssignedUser(resource.data.companyId, resource.data.targetUserId) ||
+               (hasActiveDeviceLink(resource.data.companyId) &&
+                get(/databases/$(database)/documents/company_device_links/$(resource.data.companyId + '_' + request.auth.uid)).data.appUserId == resource.data.targetUserId)
+             )))
+          : (isAdmin() ||
+             resource.data.recipientScope == 'ALL' ||
+             (resource.data.recipientScope == 'USER' && isAssignedEmployee(resource.data))))
       );
 
       allow create: if isSignedIn() &&
                        isValidId(noticeId) &&
-                       (isAdmin() || (incoming().ownerUid == request.auth.uid && incoming().recipientScope == 'ADMIN' && incoming().actorIsAdmin == false)) &&
+                       isOptionalCompanyIdValid(incoming()) && (
+                         (hasCompanyId(incoming()) ? isCompanyOwner(incoming().companyId) : isAdmin()) ||
+                         (incoming().ownerUid == request.auth.uid &&
+                          incoming().recipientScope == 'ADMIN' &&
+                          incoming().actorIsAdmin == false &&
+                          (!hasCompanyId(incoming()) || isCompanyMember(incoming().companyId) || incoming().ownerUid == request.auth.uid))
+                       ) &&
                        incoming().keys().hasAll([
                          'ownerUid', 'recipientScope', 'targetUserId', 'targetOfficerName',
                          'title', 'message', 'moduleName', 'actorName', 'actorRole',
                          'actorIsAdmin', 'clientCreatedAtMillis', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'ownerUid', 'recipientScope', 'assignedEmail', 'targetUserId', 'targetOfficerName',
+                         'ownerUid', 'companyId', 'recipientScope', 'assignedEmail', 'targetUserId', 'targetOfficerName',
                          'title', 'message', 'moduleName', 'actorName', 'actorRole',
-                         'actorIsAdmin', 'clientCreatedAtMillis', 'createdAt', 'updatedAt'
+                         'actorIsAdmin', 'clientCreatedAtMillis', 'isRead', 'readAtMillis', 'createdAt', 'updatedAt'
                        ]) &&
                        hasValidCreateTimestamps() &&
                        isValidTeamNotice(incoming());
 
-      allow update, delete: if isAdmin() && isValidId(noticeId);
+      allow update: if isSignedIn() && isValidId(noticeId) && (
+        (canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid) ||
+        (
+          (
+            hasCompanyId(existing())
+              ? (isCompanyOwner(existing().companyId) ||
+                 (existing().recipientScope == 'ALL' && isCompanyMember(existing().companyId)) ||
+                 (existing().recipientScope == 'USER' && (
+                   isAssignedEmployee(existing()) ||
+                   isClaimAssignedUser(existing().companyId, existing().targetUserId) ||
+                   (hasActiveDeviceLink(existing().companyId) &&
+                    get(/databases/$(database)/documents/company_device_links/$(existing().companyId + '_' + request.auth.uid)).data.appUserId == existing().targetUserId)
+                 )))
+              : (isAdmin() ||
+                 existing().recipientScope == 'ALL' ||
+                 (existing().recipientScope == 'USER' && isAssignedEmployee(existing())))
+          ) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'readAtMillis', 'updatedAt']) &&
+          hasValidUpdateTimestamps() &&
+          isValidTeamNotice(incoming())
+        )
+      );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(noticeId) &&
+                       (canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid);
+    }
+
+    match /approval_history_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (
+        resource == null ||
+        existing().ownerUid == request.auth.uid ||
+        (hasCompanyId(existing()) && (
+          isCompanyOwner(existing().companyId) ||
+          isLinkedCompanyAsm(existing().companyId) ||
+          (existing().entityType == 'ORDER' && isLinkedCompanyDispatch(existing().companyId)) ||
+          isLinkedAssignedRecord(existing())
+        ))
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        (hasCompanyId(resource.data) && (
+          isCompanyOwner(resource.data.companyId) ||
+          isLinkedCompanyAsm(resource.data.companyId) ||
+          (resource.data.entityType == 'ORDER' && isLinkedCompanyDispatch(resource.data.companyId)) ||
+          isLinkedAssignedRecord(resource.data)
+        ))
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       canCreateCompanyRecord(incoming()) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'appUserId', 'targetRecordId', 'entityType', 'officerName',
+                         'workDateKey', 'action', 'actorUserId', 'actorName', 'actorRole',
+                         'remarks', 'clientCreatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'companyId', 'appUserId', 'targetRecordId', 'entityType', 'officerName',
+                         'workDateKey', 'action', 'actorUserId', 'actorName', 'actorRole',
+                         'remarks', 'clientCreatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       incoming().targetRecordId is string && incoming().targetRecordId.size() <= 128 &&
+                       incoming().action is string && incoming().action.size() >= 1 && incoming().action.size() <= 40 &&
+                       incoming().actorName is string && incoming().actorName.size() >= 1 && incoming().actorName.size() <= 120 &&
+                       incoming().remarks is string && incoming().remarks.size() <= 500 &&
+                       incoming().clientCreatedAtMillis is int && incoming().clientCreatedAtMillis > 0;
+
+      // Immutable audit trail: updates and deletions are strictly denied
+      allow update, delete: if false;
+    }
+
+    match /user_live_locations/{locId} {
+      allow get: if isSignedIn() && isValidId(locId) && (
+        resource == null ||
+        existing().ownerUid == request.auth.uid ||
+        (hasCompanyId(existing()) && isCompanyOwner(existing().companyId))
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        (hasCompanyId(resource.data) && isCompanyOwner(resource.data.companyId))
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(locId) &&
+                       canCreateCompanyRecord(incoming()) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'appUserId', 'fullName', 'designation',
+                         'latitude', 'longitude', 'accuracyMeters', 'addressHint',
+                         'clientUpdatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'companyId', 'appUserId', 'fullName', 'designation',
+                         'latitude', 'longitude', 'accuracyMeters', 'addressHint',
+                         'clientUpdatedAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       hasValidCreateTimestamps() &&
+                       incoming().latitude is number && incoming().longitude is number &&
+                       incoming().accuracyMeters is number &&
+                       incoming().fullName is string && incoming().fullName.size() <= 120 &&
+                       incoming().addressHint is string && incoming().addressHint.size() <= 300;
+
+      allow update: if isSignedIn() &&
+                       isValidId(locId) &&
+                       (existing().ownerUid == request.auth.uid ||
+                        (hasCompanyId(existing()) && isCompanyMember(existing().companyId))) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       (!('companyId' in existing()) || incoming().companyId == existing().companyId) &&
+                       hasValidUpdateTimestamps() &&
+                       incoming().latitude is number && incoming().longitude is number &&
+                       incoming().accuracyMeters is number &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'appUserId', 'fullName', 'designation',
+                         'latitude', 'longitude', 'accuracyMeters', 'addressHint',
+                         'clientUpdatedAtMillis', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(locId) &&
+                       (canActAsAdminForData(existing()) || existing().ownerUid == request.auth.uid);
     }
   }
 }

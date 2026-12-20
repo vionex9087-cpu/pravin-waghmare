@@ -14,7 +14,14 @@ class BlackwormApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        com.example.util.PasswordSecurity.init(this)
+        runCatching { com.example.util.PasswordSecurity.init(this) }
+        runCatching {
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getInt(KEY_STARTUP_CRASH_COUNT, 0) > 0) {
+                cacheDir?.deleteRecursively()
+                codeCacheDir?.deleteRecursively()
+            }
+        }
         runCatching {
             if (FirebaseApp.getApps(this).isEmpty()) {
                 FirebaseApp.initializeApp(this)
@@ -40,6 +47,9 @@ class BlackwormApplication : Application() {
                     .putLong(KEY_LAST_CRASH_AT, now)
                     .putInt(KEY_STARTUP_CRASH_COUNT, if (isStartupCrash) prevCount + 1 else 0)
                     .commit()
+                if (isStartupCrash) {
+                    cacheDir?.deleteRecursively()
+                }
                 Log.e(TAG, "Uncaught exception on ${thread.name}", throwable)
             }
             previousHandler?.uncaughtException(thread, throwable)

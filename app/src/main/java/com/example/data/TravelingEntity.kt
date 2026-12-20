@@ -44,7 +44,8 @@ fun TravelingSheetEntity.toDomain(): TravelingSheetRecord {
                     closingKm = obj.optInt("closingKm", 0),
                     manualKm = if (obj.has("manualKm") && !obj.isNull("manualKm")) obj.optInt("manualKm") else null,
                     amount = obj.optDouble("amount", 0.0),
-                    otherExpense = obj.optDouble("otherExpense", 0.0)
+                    otherExpense = obj.optDouble("otherExpense", 0.0),
+                    otherExpenseNote = obj.optString("otherExpenseNote", "")
                 )
             )
         }
@@ -80,15 +81,18 @@ fun TravelingSheetRecord.toEntity(resolvedId: String, createdAt: Long, updatedAt
             put(
                 JSONObject().apply {
                     put("dayOfMonth", d.dayOfMonth)
-                    put("date", d.date)
-                    put("dayName", d.dayName)
-                    put("isSunday", d.isSunday)
-                    put("route", d.route)
-                    put("openingKm", d.openingKm)
-                    put("closingKm", d.closingKm)
+                    if (d.date.isNotBlank()) put("date", d.date)
+                    if (d.dayName.isNotBlank()) put("dayName", d.dayName)
+                    if (d.isSunday) put("isSunday", true)
+                    if (d.route.isNotBlank() && !(d.isSunday && d.route == "SUNDAY / OFF")) {
+                        put("route", d.route)
+                    }
+                    if (d.openingKm != 0) put("openingKm", d.openingKm)
+                    if (d.closingKm != 0) put("closingKm", d.closingKm)
                     if (d.manualKm != null) put("manualKm", d.manualKm)
-                    put("amount", d.amount)
-                    put("otherExpense", d.otherExpense)
+                    if (d.amount != 0.0) put("amount", d.amount)
+                    if (d.otherExpense != 0.0) put("otherExpense", d.otherExpense)
+                    if (d.otherExpenseNote.isNotBlank()) put("otherExpenseNote", d.otherExpenseNote)
                 }
             )
         }

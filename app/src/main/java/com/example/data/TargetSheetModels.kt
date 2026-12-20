@@ -2,8 +2,89 @@ package com.example.data
 
 import com.example.ui.model.DashboardModule
 
+data class CompanyProfileInfo(
+    val companyId: String = "BW-IND-101",
+    val companyName: String = DEFAULT_COMPANY_NAME,
+    val tagline: String = DEFAULT_TAGLINE,
+    val cinNumber: String = DEFAULT_CIN,
+    val gstNumber: String = DEFAULT_GST,
+    val address: String = DEFAULT_ADDRESS,
+    val email: String = DEFAULT_EMAIL,
+    val mobileNumber: String = DEFAULT_MOBILE,
+    val customerCareNumber: String = "",
+    val bankAccountHolderName: String = "",
+    val bankName: String = "",
+    val bankBranchName: String = "",
+    val bankAccountNumber: String = "",
+    val bankIfscCode: String = "",
+    val bankAccountType: String = "Current",
+    val bankUpiId: String = "",
+    val bankUpdatedBy: String = "",
+    val updatedAtMillis: Long = 0L
+) {
+    val displayCompanyName: String
+        get() = companyName.trim().ifBlank { DEFAULT_COMPANY_NAME }
+
+    val displayTagline: String
+        get() = tagline.trim().ifBlank { DEFAULT_TAGLINE }
+
+    val displayCin: String
+        get() = cinNumber.trim().ifBlank { DEFAULT_CIN }
+
+    val displayGst: String
+        get() = gstNumber.trim().ifBlank { DEFAULT_GST }
+
+    val displayAddress: String
+        get() = address.trim().ifBlank { DEFAULT_ADDRESS }
+
+    val displayEmail: String
+        get() = email.trim().ifBlank { DEFAULT_EMAIL }
+
+    val displayMobile: String
+        get() = mobileNumber.trim().ifBlank { DEFAULT_MOBILE }
+
+    val hasBankDetails: Boolean
+        get() = bankAccountNumber.isNotBlank() || bankName.isNotBlank() || bankIfscCode.isNotBlank()
+
+    val cinGstDisplayLine: String
+        get() = listOfNotNull(
+            displayCin.takeIf { it.isNotBlank() }?.let { "CIN - $it" },
+            displayGst.takeIf { it.isNotBlank() }?.let { "GST - $it" }
+        ).joinToString("   ")
+
+    val contactDisplayLine: String
+        get() = listOfNotNull(
+            displayEmail.takeIf { it.isNotBlank() }?.let { "Email - $it" },
+            displayMobile.takeIf { it.isNotBlank() }?.let { "Mob - $it" },
+            customerCareNumber.trim().takeIf { it.isNotBlank() }?.let { "Customer Care - $it" }
+        ).joinToString("  |  ")
+
+    companion object {
+        const val DEFAULT_COMPANY_NAME = "BLACKWORM AGRITECH PVT LTD"
+        const val DEFAULT_TAGLINE = "AGRICULTURE WITH NEW PERSPECTIVE"
+        const val DEFAULT_CIN = "U01409PN2022PTC217246"
+        const val DEFAULT_GST = "27AALCB3069J1ZC"
+        const val DEFAULT_ADDRESS = "Gat No. 17, Vijaynagar (Mhaisal), Tal. Miraj, Dist. Sangli – 416409."
+        const val DEFAULT_MOBILE = "+91 7798716201"
+        const val DEFAULT_EMAIL = "blackwormagritechpvtltd@gmail.com"
+
+        private val IFSC_REGEX = Regex("^[A-Z]{4}0[A-Z0-9]{6}$")
+        private val ACCT_REGEX = Regex("^\\d{9,18}$")
+
+        fun isValidIfscCode(raw: String): Boolean {
+            val clean = raw.trim().uppercase()
+            return clean.isEmpty() || IFSC_REGEX.matches(clean)
+        }
+
+        fun isValidBankAccountNumber(raw: String): Boolean {
+            val clean = raw.trim().filter { !it.isWhitespace() }
+            return clean.isEmpty() || ACCT_REGEX.matches(clean)
+        }
+    }
+}
+
 data class UserProfile(
-    val fullName: String = "Pravin Kumar Waghmare",
+    val fullName: String = "",
     val role: String = "Owner",
     val employeeCode: String = "",
     val darkMode: Boolean = false,
@@ -12,10 +93,16 @@ data class UserProfile(
     val companyLogoPath: String = "",
     val isOwnerAdmin: Boolean = true,
     val isAuthenticated: Boolean = false,
+    val isRegistered: Boolean = false,
     val hasOwnerCredentials: Boolean = false,
-    val ownerLoginId: String = "Admin",
-    val devLoginBypass: Boolean = true,
+    val ownerLoginId: String = "",
+    val ownerMobile: String = "",
+    val ownerEmail: String = "",
+    val ownerDob: String = "",
+    val devLoginBypass: Boolean = false,
     val linkedEmail: String = "",
+    val companyId: String = "",
+    val companyProfile: CompanyProfileInfo = CompanyProfileInfo(),
     val allowedModuleIds: Set<String> = DashboardModule.entries.map { it.id }.toSet()
 ) {
     val isAdmin: Boolean
